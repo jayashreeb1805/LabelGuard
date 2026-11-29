@@ -63,6 +63,22 @@ def is_allowed_file(filename: str) -> bool:
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
 
 
+def _attach_declaration_counts(scan: dict) -> None:
+    """Attach mandatory_present and mandatory_total counts to a scan record."""
+    category = scan.get("category")
+    if category and category in CATEGORY_RULES:
+        total = len(CATEGORY_RULES[category])
+    else:
+        total = sum(
+            1
+            for k, rule in MANDATORY_DECLARATIONS.items()
+            if rule.get("mandatory", False) and k != "COUNTRY_OF_ORIGIN"
+        )
+    score = float(scan.get("compliance_score") or 0.0)
+    scan["mandatory_present"] = round((score / 100.0) * total) if total else 0
+    scan["mandatory_total"] = total
+
+
 @app.route("/")
 def index():
     model_ready = YOLO_MODEL_PATH.exists()
@@ -186,6 +202,7 @@ def scan_product():
         if d.get("is_valid") is True or d.get("is_detected"):
             c_name = d["class_name"]
             is_text = bool(d.get("found_in_text"))
+            matched_text = d.get("matched_text", "")
             saved_declarations.append({
                 "class_name": c_name,
                 "confidence": yolo_conf_map.get(c_name, 1.0 if d.get("is_valid") is True else 0.0),
@@ -193,7 +210,11 @@ def scan_product():
                 "extracted_text": d.get("extracted_text") or d.get("remarks", ""),
                 "is_valid": d.get("is_valid", True),
                 "found_in_text": is_text,
-                "notes": "found_in_text" if is_text else "yolo",
+                "notes": (
+                    f"found_in_text:{matched_text}"
+                    if is_text and matched_text
+                    else ("found_in_text" if is_text else "yolo")
+                ),
             })
 
     scan_id = save_scan(
@@ -221,8 +242,19 @@ def view_report(scan_id: int):
         flash("Scan report not found.", "warning")
         return redirect(url_for("index"))
 
+    _attach_declaration_counts(details)
     for dec in details.get("declarations", []):
-        dec["found_in_text"] = dec.get("notes") == "found_in_text" or dec.get("found_in_text", False)
+        notes = dec.get("notes") or ""
+        is_text = (
+            notes == "found_in_text"
+            or notes.startswith("found_in_text:")
+            or bool(dec.get("found_in_text", False))
+        )
+        dec["found_in_text"] = is_text
+        if notes.startswith("found_in_text:"):
+            snippet = notes[len("found_in_text:"):].strip()
+            if snippet:
+                dec["extracted_text"] = snippet
 
     return render_template(
         "report.html",
@@ -234,6 +266,8 @@ def view_report(scan_id: int):
 @app.route("/history")
 def history():
     scans = get_all_scans(limit=100)
+    for scan in scans:
+        _attach_declaration_counts(scan)
     return render_template("history.html", scans=scans)
 
 

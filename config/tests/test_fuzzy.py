@@ -33,7 +33,7 @@ def test_short_token_ignored():
 def test_toll_fre_accepted():
     assert fuzzy_contains("TOLL FRE", "TOLL FREE") is True
     engine = ComplianceEngine()
-    ok, _ = engine._search_full_text("CONSUMER_CARE", "TOLL FRE 1800-123-4567")
+    ok, *_ = engine._search_full_text("CONSUMER_CARE", "TOLL FRE 1800-123-4567")
     assert ok is True
 
 
@@ -44,9 +44,9 @@ def test_flag_off_old_behaviour():
     try:
         app_config.FUZZY_ENABLED = False
         compliance_engine.FUZZY_ENABLED = False
-        ok_mfg, _ = engine._search_full_text("MANUFACTURING_DATE", "MIG 12 AUG 2024")
-        ok_care, _ = engine._search_full_text("CONSUMER_CARE", "TOLL FRE 1800-123-4567")
-        ok_mrp, _ = engine._search_full_text("MRP_BLOCK", "MAX RETAL PRCE 50")
+        ok_mfg, *_ = engine._search_full_text("MANUFACTURING_DATE", "MIG 12 AUG 2024")
+        ok_care, *_ = engine._search_full_text("CONSUMER_CARE", "TOLL FRE 1800-123-4567")
+        ok_mrp, *_ = engine._search_full_text("MRP_BLOCK", "MAX RETAL PRCE 50")
         assert ok_mfg is False
         assert ok_care is False
         assert ok_mrp is False

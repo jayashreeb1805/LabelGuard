@@ -35,7 +35,7 @@
                                             <div class="progress-bar {% if scan.compliance_score >= 90 %}bg-success{% elif scan.compliance_score >= 50 %}bg-warning{% else %}bg-danger{% endif %}"
                                                  style="width: {{ scan.compliance_score }}%"></div>
                                         </div>
-                                        <span class="small fw-bold">{{ scan.compliance_score }}%</span>
+                                        <span class="small fw-bold">Declarations present: {{ scan.mandatory_present }}/{{ scan.mandatory_total }} ({{ scan.compliance_score }}%){% if scan.inconsistencies %} · {{ scan.inconsistencies | length }} consistency warning(s){% endif %}</span>
                                     </div>
                                 </td>
                                 <td>

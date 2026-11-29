@@ -153,6 +153,7 @@ class ComplianceEngine:
             validity = None
             remarks = ""
             found_in_text = False
+            matched_text = ""
 
             # Step 1: use the YOLO region + its OCR text
             if is_detected and text and not text.startswith("[OCR Error:"):
@@ -160,10 +161,11 @@ class ComplianceEngine:
 
             # Step 2: if not confirmed, search the full-label OCR text
             if validity is not True:
-                ok, fb_remarks = self._search_full_text(class_name, full_upper)
+                ok, fb_remarks, fb_match = self._search_full_text(class_name, full_upper)
                 if ok:
                     validity = True
                     remarks = fb_remarks
+                    matched_text = fb_match
                     found_in_text = True
 
             # Step 3: still not confirmed, work out the reason
@@ -198,6 +200,7 @@ class ComplianceEngine:
                 "mandatory": is_required,
                 "is_detected": is_detected or found_in_text,
                 "found_in_text": found_in_text,
+                "matched_text": matched_text,
                 "extracted_text": text,
                 "is_valid": validity,
                 "remarks": remarks,
@@ -239,31 +242,47 @@ class ComplianceEngine:
         return report
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _clip_snippet(text: str, max_len: int = 60) -> str:
+        cleaned = " ".join(text.split()).strip()
+        return cleaned[:max_len].strip()
+
     def _search_full_text(self, class_name: str, upper: str):
         """Keyword/pattern search on the whole label text."""
 
         if not upper:
-            return False, ""
+            return False, "", ""
 
         if class_name == "MRP_BLOCK":
-            if (
+            m = (
                 re.search(
-                    r"(M\.?R\.?P\.?|MAXIMUM RETAIL PRICE)[^0-9]{0,20}\d", upper
+                    r"(M\.?R\.?P\.?|MAXIMUM RETAIL PRICE)[^0-9]{0,20}\d+(?:\.\d{1,2})?",
+                    upper,
                 )
                 or re.search(r"INCL\w*\.?\s*OF\s*ALL\s*TAXES", upper)
-                or (
-                    re.search(r"\b(RS\.?|INR|₹)\s*\d{1,5}(\.\d{1,2})?\s*/?-?", upper)
-                    and re.search(r"\b(MRP|PRICE|TAXES)\b", upper)
-                )
-            ):
-                return True, "MRP found in the label text."
+            )
+            if m:
+                return True, "MRP found in the label text.", self._clip_snippet(m.group(0))
+
+            m_price = re.search(r"\b(RS\.?|INR|₹)\s*\d{1,5}(\.\d{1,2})?\s*/?-?", upper)
+            m_kw = re.search(r"\b(MRP|PRICE|TAXES)\b", upper)
+            if m_price and m_kw:
+                start = min(m_price.start(), m_kw.start())
+                end = max(m_price.end(), m_kw.end())
+                snippet = upper[start:end] if end - start <= 60 else f"{m_kw.group(0)} {m_price.group(0)}"
+                return True, "MRP found in the label text.", self._clip_snippet(snippet)
 
             if _is_fuzzy_enabled() and re.search(r"\d", upper):
-                if any(fuzzy_contains(upper, kw) for kw in ("MRP", "MAX RETAIL PRICE")):
-                    return True, "MRP found in the label text."
+                for kw in ("MRP", "MAX RETAIL PRICE"):
+                    spans = _find_fuzzy_keyword_spans(upper, kw)
+                    if spans:
+                        start, end = spans[0]
+                        m_num = re.search(r"\d+(?:\.\d{1,2})?", upper[end : end + 30])
+                        span_end = end + m_num.end() if m_num else end + 20
+                        return True, "MRP found in the label text.", self._clip_snippet(upper[start:span_end])
 
         elif class_name == "NET_QUANTITY":
-            if (
+            m = (
                 re.search(
                     r"(NET\s*(QUANTITY|QTY|WT|WEIGHT|CONTENTS?)|NET)[^0-9]{0,15}"
                     r"\d+(?:\.\d+)?\s*(KG|G|GM|MG|ML|L|LTR|LITRE|LITER|PCS|PIECES|N)\b",
@@ -273,15 +292,21 @@ class ComplianceEngine:
                     r"NET\s*(WT|WEIGHT|QTY|QUANTITY|CONTENTS?)\.?\s*[:\-]?\s*\d+(\.\d+)?\s*(KG|G|GM|GMS|ML|L|LTR)\b",
                     upper,
                 )
-                or (
-                    re.search(r"\b\d+(\.\d+)?\s*(G|GM|GMS|KG|ML|L)\b", upper)
-                    and re.search(r"\bNET\b", upper)
-                )
-            ):
-                return True, "Net quantity found in the label text."
+            )
+            if m:
+                return True, "Net quantity found in the label text.", self._clip_snippet(m.group(0))
+
+            m_qty = re.search(r"\b\d+(\.\d+)?\s*(G|GM|GMS|KG|ML|L)\b", upper)
+            m_net = re.search(r"\bNET\b", upper)
+            if m_qty and m_net:
+                if 0 <= m_qty.start() - m_net.start() <= 60:
+                    snippet = upper[m_net.start() : m_qty.end()]
+                else:
+                    snippet = f"NET {m_qty.group(0)}"
+                return True, "Net quantity found in the label text.", self._clip_snippet(snippet)
 
         elif class_name == "MANUFACTURING_DATE":
-            if (
+            m = (
                 re.search(
                     r"(MFG|MFD|MANUFACTUR\w*|PACKED\s*ON|PKD|PACKING|PACKAGING)"
                     r".{0,30}?(" + DATE_PATTERN + r")",
@@ -291,38 +316,44 @@ class ComplianceEngine:
                     r"(MFG|MFD|MANUFACTUR\w*|PACKED|PKD)\.?\s*(DATE|ON)?\s*[:\-]?\s*\d{1,2}\s*[A-Z]{3,9}\s*\d{2,4}",
                     upper,
                 )
-            ):
-                return True, "Manufacturing/packing date found in the label text."
-
-            if re.search(
-                r"\b(M[FTEP][GQ6]|MFG|MFD|MTG|PKD|PACKED|PACKING)\b\.?\s*(DATE|DT|ON)?\s*[:.\-]?.{0,30}?("
-                + DATE_PATTERN
-                + r")",
-                upper,
-            ):
-                return True, "Manufacturing/packing date found in the label text."
+                or re.search(
+                    r"\b(M[FTEP][GQ6]|MFG|MFD|MTG|PKD|PACKED|PACKING)\b\.?\s*(DATE|DT|ON)?\s*[:.\-]?.{0,30}?("
+                    + DATE_PATTERN
+                    + r")",
+                    upper,
+                )
+            )
+            if m:
+                return True, "Manufacturing/packing date found in the label text.", self._clip_snippet(m.group(0))
 
             for m in re.finditer(r"\bDATE\b.{0,15}?(" + DATE_PATTERN + r")", upper):
                 date_start = m.start(1)
                 preceding = upper[max(0, date_start - 12):date_start]
                 if not re.search(r"\b(EXP|EXPIRY|USE|BEST)\b", preceding):
-                    return True, "Manufacturing/packing date found in the label text."
+                    return True, "Manufacturing/packing date found in the label text.", self._clip_snippet(m.group(0))
 
-            dates = [m.group(0) for m in re.finditer(DATE_PATTERN, upper)]
+            date_matches = list(re.finditer(DATE_PATTERN, upper))
+            dates = [dm.group(0) for dm in date_matches]
             if len(set(dates)) >= 2 and re.search(
                 r"\b(USE\s*BY|BEST\s*BEFORE|EXPIRY|EXP)\b", upper
             ):
-                return True, "Manufacturing/packing date found in the label text."
+                return True, "Manufacturing/packing date found in the label text.", self._clip_snippet(date_matches[0].group(0))
 
             if _is_fuzzy_enabled() and re.search(DATE_PATTERN, upper):
-                if any(
-                    fuzzy_contains(upper, kw)
-                    for kw in ("MFG", "MFD", "MANUFACTURED", "PACKED ON")
-                ):
-                    return True, "Manufacturing/packing date found in the label text."
+                for kw in ("MFG", "MFD", "MANUFACTURED", "PACKED ON"):
+                    spans = _find_fuzzy_keyword_spans(upper, kw)
+                    if spans:
+                        start, end = spans[0]
+                        m_date = re.search(DATE_PATTERN, upper[end:])
+                        snippet = (
+                            upper[start : end + m_date.end()]
+                            if m_date and (end + m_date.end() - start) <= 60
+                            else f"{upper[start:end]} {m_date.group(0) if m_date else ''}"
+                        )
+                        return True, "Manufacturing/packing date found in the label text.", self._clip_snippet(snippet)
 
         elif class_name == "EXPIRY_DATE":
-            if (
+            m = (
                 re.search(
                     r"(USE\s*BY|BEST\s*BEFORE|EXPIRY|EXP\b|EXPIRES?)"
                     r".{0,30}?(" + DATE_PATTERN + r")",
@@ -332,80 +363,104 @@ class ComplianceEngine:
                     r"(BEST\s*BEFORE|USE\s*BEFORE|EXPIRY).{0,25}?\d+\s*MONTHS?\s*(FROM|OF)\s*(THE\s*)?(DATE\s*OF\s*)?(MFG|MANUFACTUR\w*|PACKAGING|PACKING)",
                     upper,
                 )
-            ):
-                return True, "Expiry / use-by date found in the label text."
+            )
+            if m:
+                return True, "Expiry / use-by date found in the label text.", self._clip_snippet(m.group(0))
 
-            if _is_fuzzy_enabled() and (
-                re.search(DATE_PATTERN, upper)
-                or re.search(r"\d+\s*MONTHS?", upper)
-            ):
-                if any(
-                    fuzzy_contains(upper, kw)
-                    for kw in ("BEST BEFORE", "USE BY", "EXPIRY")
-                ):
-                    return True, "Expiry / use-by date found in the label text."
+            if _is_fuzzy_enabled():
+                m_date = re.search(DATE_PATTERN, upper) or re.search(r"\d+\s*MONTHS?", upper)
+                if m_date:
+                    for kw in ("BEST BEFORE", "USE BY", "EXPIRY"):
+                        spans = _find_fuzzy_keyword_spans(upper, kw)
+                        if spans:
+                            start, end = spans[0]
+                            snippet = (
+                                upper[start : m_date.end()]
+                                if 0 <= m_date.start() - start and m_date.end() - start <= 60
+                                else f"{upper[start:end]} {m_date.group(0)}"
+                            )
+                            return True, "Expiry / use-by date found in the label text.", self._clip_snippet(snippet)
 
         elif class_name == "CONSUMER_CARE":
-            if re.search(
+            m_kw = re.search(
                 r"(CONSUMER|CUSTOMER)\s*(CARE|SERVICES?|SUPPORT|HELP)"
                 r"|TOLL\s*FREE|FEEDBACK|QUERIES",
                 upper,
-            ) and (re.search(EMAIL_PATTERN, upper) or re.search(PHONE_PATTERN, upper)):
-                return True, "Consumer care details found in the label text."
+            )
+            m_contact = re.search(EMAIL_PATTERN, upper) or re.search(PHONE_PATTERN, upper)
+            if m_kw and m_contact:
+                if 0 <= m_contact.start() - m_kw.start() <= 60:
+                    snippet = upper[m_kw.start() : m_contact.end()]
+                else:
+                    snippet = f"{m_kw.group(0)}: {m_contact.group(0)}"
+                return True, "Consumer care details found in the label text.", self._clip_snippet(snippet)
 
-            if _is_fuzzy_enabled() and (
-                re.search(EMAIL_PATTERN, upper) or re.search(PHONE_PATTERN, upper)
-            ):
-                if any(
-                    fuzzy_contains(upper, kw)
-                    for kw in ("CUSTOMER CARE", "TOLL FREE")
-                ):
-                    return True, "Consumer care details found in the label text."
+            if _is_fuzzy_enabled() and m_contact:
+                for kw in ("CUSTOMER CARE", "TOLL FREE"):
+                    spans = _find_fuzzy_keyword_spans(upper, kw)
+                    if spans:
+                        start, end = spans[0]
+                        if 0 <= m_contact.start() - start <= 60:
+                            snippet = upper[start : m_contact.end()]
+                        else:
+                            snippet = f"{upper[start:end]}: {m_contact.group(0)}"
+                        return True, "Consumer care details found in the label text.", self._clip_snippet(snippet)
 
         elif class_name == "MANUFACTURER_DETAILS":
-            if re.search(
+            m_kw = re.search(
                 r"(MANUFACTURED|MARKETED|PACKED|PACKED\s*BY|IMPORTED)"
                 r"\s*(&|AND|BY|AT)?",
                 upper,
-            ) and re.search(
+            )
+            m_det = re.search(
                 r"\b(PVT|LTD|LIMITED|INDUSTRIES|FOODS|HOLDINGS|PLOT|ROAD|INDIA)\b"
                 r"|\b\d{6}\b",
                 upper,
-            ):
-                return True, "Manufacturer / marketer details found in the label text."
+            )
+            if m_kw and m_det:
+                if m_det.end() > m_kw.start() and m_det.end() - m_kw.start() <= 60:
+                    snippet = upper[m_kw.start() : m_det.end()]
+                else:
+                    snippet = upper[m_kw.start() : m_kw.start() + 60]
+                return True, "Manufacturer / marketer details found in the label text.", self._clip_snippet(snippet)
 
-            if _is_fuzzy_enabled() and re.search(
-                r"\b(PVT|LTD|LIMITED|INDUSTRIES|FOODS|HOLDINGS|PLOT|ROAD|INDIA)\b"
-                r"|\b\d{6}\b",
-                upper,
-            ):
-                if fuzzy_contains(upper, "MANUFACTURED"):
-                    return True, "Manufacturer / marketer details found in the label text."
+            if _is_fuzzy_enabled() and m_det:
+                spans = _find_fuzzy_keyword_spans(upper, "MANUFACTURED")
+                if spans:
+                    start, _ = spans[0]
+                    snippet = upper[start : start + 60]
+                    return True, "Manufacturer / marketer details found in the label text.", self._clip_snippet(snippet)
 
         elif class_name == "COUNTRY_OF_ORIGIN":
-            if re.search(r"\b(MADE IN|COUNTRY OF ORIGIN|PRODUCT OF)\b", upper):
-                return True, "Country-of-origin wording found in the label text."
+            m = re.search(
+                r"\b(MADE IN|COUNTRY OF ORIGIN|PRODUCT OF)\b(?:\s*[:\-]?\s*[A-Z]+(?:\s+[A-Z]+){0,2})?",
+                upper,
+            )
+            if m:
+                return True, "Country-of-origin wording found in the label text.", self._clip_snippet(m.group(0))
 
         elif class_name == "UNIT_SALE_PRICE":
-            if re.search(
+            m = re.search(
                 r"(UNIT\s*SALE\s*PRICE|PER\s*(KG|G|100\s*G|100\s*ML|L|UNIT))"
-                r"[^0-9]{0,15}\d",
+                r"[^0-9]{0,15}\d+(?:\.\d+)?(?:\s*/\s*[A-Z0-9]+)?",
                 upper,
-            ):
-                return True, "Unit sale price found in the label text."
+            )
+            if m:
+                return True, "Unit sale price found in the label text.", self._clip_snippet(m.group(0))
 
         elif class_name == "GENERIC_NAME":
-            if re.search(
+            m = re.search(
                 r"\b(CHIPS|WAFERS|SNACK|SNACKS|BISCUIT|BISCUITS|COOKIES|NAMKEEN|"
                 r"NOODLES|BREAD|CAKE|RUSK|PASTA|MASALA|SPICE|SPICES|FLOUR|ATTA|"
                 r"RICE|OIL|SALT|SUGAR|TEA|COFFEE|JUICE|DRINK|SOAP|SHAMPOO|"
                 r"DETERGENT|BUTTER|CHEESE|MILK|JAM|SAUCE|KETCHUP|PICKLE|"
                 r"CHOCOLATE|CANDY|FLAVOURED|FLAVORED|POTATO)\b",
                 upper,
-            ):
-                return True, "Product name found in the label text."
+            )
+            if m:
+                return True, "Product name found in the label text.", self._clip_snippet(m.group(0))
 
-        return False, ""
+        return False, "", ""
 
     # ------------------------------------------------------------------
     def _validate_text(self, class_name: str, text: str):
@@ -827,12 +882,12 @@ class ComplianceEngine:
                             / expected_per_base
                         )
                         if rel_diff > PRICE_TOLERANCE:
+                            base_unit = qty_base[0]
                             inconsistencies.append({
                                 "rule": "UNIT_SALE_PRICE_MISMATCH",
                                 "message": (
-                                    f"Unit sale price ({usp_price:.2f}/{usp_ref_qty:g} {usp_unit}) "
-                                    f"differs by {rel_diff * 100:.1f}% from MRP ({mrp:.2f}) / "
-                                    f"net quantity ({qty_val:g} {qty_unit})."
+                                    f"Unit sale price Rs. {actual_per_base:.2f} per {base_unit}, "
+                                    f"but MRP / net quantity gives about Rs. {expected_per_base:.2f} per {base_unit}."
                                 ),
                             })
 
