@@ -1,0 +1,22 @@
+# LabelGuard AI - Corrected YOLOv8 Dataset Configuration
+# This file corrects the relative path issue in the raw Roboflow data.yaml
+# Original data.yaml is kept untouched.
+
+path: .  # dataset root dir (relative to this file)
+train: train/images
+val: valid/images
+test: test/images
+
+nc: 9
+names: [
+  'CONSUMER_CARE',
+  'COUNTRY_OF_ORIGIN',
+  'EXPIRY_DATE',
+  'GENERIC_NAME',
+  'MANUFACTURER_DETAILS',
+  'MANUFACTURING_DATE',
+  'MRP_BLOCK',
+  'NET_QUANTITY',
+  'UNIT_SALE_PRICE'
+]
+

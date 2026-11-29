@@ -1,0 +1,13 @@
+train: ../train/images
+val: ../valid/images
+test: ../test/images
+
+nc: 9
+names: ['CONSUMER_CARE', 'COUNTRY_OF_ORIGIN', 'EXPIRY_DATE', 'GENERIC_NAME', 'MANUFACTURER_DETAILS', 'MANUFACTURING_DATE', 'MRP_BLOCK', 'NET_QUANTITY', 'UNIT_SALE_PRICE']
+
+roboflow:
+  workspace: poppie-gamer
+  project: legal-metrology-ocr
+  version: 3
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/poppie-gamer/legal-metrology-ocr/dataset/3

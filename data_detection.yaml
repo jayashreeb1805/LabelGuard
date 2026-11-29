@@ -1,0 +1,22 @@
+# LabelGuard AI - Detection Dataset Configuration
+# Points to data/detection_dataset/ with 100% standard YOLO bounding boxes (xc, yc, w, h).
+# Original dataset remains completely untouched.
+
+path: data/detection_dataset
+train: train/images
+val: valid/images
+test: test/images
+
+nc: 9
+names: [
+  'CONSUMER_CARE',
+  'COUNTRY_OF_ORIGIN',
+  'EXPIRY_DATE',
+  'GENERIC_NAME',
+  'MANUFACTURER_DETAILS',
+  'MANUFACTURING_DATE',
+  'MRP_BLOCK',
+  'NET_QUANTITY',
+  'UNIT_SALE_PRICE'
+]
+

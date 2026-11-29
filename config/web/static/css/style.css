@@ -1,0 +1,34 @@
+/* LabelGuard AI UI Styles */
+
+:root {
+    --primary-color: #0d6efd;
+    --success-color: #198754;
+    --warning-color: #ffc107;
+    --danger-color: #dc3545;
+}
+
+body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    color: #212529;
+}
+
+.upload-dropzone {
+    cursor: pointer;
+    transition: all 0.2s ease-in-out;
+    background-color: #f8f9fa;
+}
+
+.upload-dropzone:hover {
+    background-color: #edf2ff;
+    border-color: #0d6efd !important;
+}
+
+.card {
+    border-radius: 0.75rem;
+    overflow: hidden;
+}
+
+.badge {
+    font-weight: 500;
+}
+

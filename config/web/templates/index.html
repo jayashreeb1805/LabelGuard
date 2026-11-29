@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container py-4">
+    <!-- Header Banner -->
+    <div class="p-4 mb-4 bg-white rounded-3 shadow-sm border">
+        <div class="row align-items-center">
+            <div class="col-lg-8">
+                <h1 class="display-6 fw-bold text-dark">Automated Compliance Auditor</h1>
+                <p class="lead text-secondary mb-2">
+                    Verify packaged commodity labels against mandatory Indian legal metrology declarations in real time.
+                </p>
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                    <span class="badge bg-secondary-subtle text-dark border">Rule 6(1) Declarations</span>
+                    <span class="badge bg-secondary-subtle text-dark border">YOLOv8 Detection</span>
+                    <span class="badge bg-secondary-subtle text-dark border">EasyOCR Extraction</span>
+                    <span class="badge bg-secondary-subtle text-dark border">SQLite Audit Trails</span>
+                </div>
+            </div>
+            <div class="col-lg-4 text-lg-end mt-3 mt-lg-0">
+                {% if model_ready %}
+                    <div class="card border-success bg-success-subtle text-success p-3 text-center">
+                        <i class="bi bi-check-circle-fill fs-2 mb-1"></i>
+                        <span class="fw-bold">YOLOv8 Model Ready</span>
+                        <small class="text-success-emphasis">Weights loaded from <code>models/best.pt</code></small>
+                    </div>
+                {% else %}
+                    <div class="card border-warning bg-warning-subtle text-dark p-3 text-center">
+                        <i class="bi bi-exclamation-triangle-fill fs-2 text-warning mb-1"></i>
+                        <span class="fw-bold">Model Weights Pending</span>
+                        <small class="text-secondary">Run <code>python scripts/train_yolo.py</code> to train the detector</small>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Upload & Scanner Section -->
+    <div class="row g-4">
+        <div class="col-lg-7">
+            <div class="card shadow-sm h-100">
+                <div class="card-header bg-white py-3">
+                    <h5 class="card-title mb-0 fw-bold">
+                        <i class="bi bi-cloud-arrow-up text-primary me-2"></i>Upload Packaging Image
+                    </h5>
+                </div>
+                <div class="card-body">
+                    <form action="{{ url_for('scan_product') }}" method="POST" enctype="multipart/form-data">
+                        <div class="upload-dropzone p-5 text-center border border-2 border-dashed rounded-3 bg-light mb-3" id="dropZone">
+                            <i class="bi bi-image text-muted display-4"></i>
+                            <h6 class="mt-3 fw-bold">Choose a product packaging image or drag & drop here</h6>
+                            <p class="text-muted small">Supports JPG, JPEG, PNG, WEBP</p>
+                            <input type="file" name="file" id="fileInput" class="form-control d-none" accept="image/*" required>
+                            <button type="button" class="btn btn-outline-primary px-4" onclick="document.getElementById('fileInput').click()">
+                                <i class="bi bi-folder2-open me-1"></i> Browse File
+                            </button>
+                            <div id="fileInfo" class="mt-3 text-success fw-bold d-none"></div>
+                        </div>
+
+                        <div class="d-grid">
+                            <button type="submit" class="btn btn-primary btn-lg" id="submitBtn" {% if not model_ready %}disabled{% endif %}>
+                                <i class="bi bi-search me-2"></i>Run Legal Metrology Audit
+                            </button>
+                            {% if not model_ready %}
+                                <small class="text-muted text-center mt-2">
+                                    <i class="bi bi-info-circle me-1"></i>Audit button will activate automatically once <code>models/best.pt</code> is generated.
+                                </small>
+                            {% endif %}
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- 9 Legal Metrology Declarations Checklist -->
+        <div class="col-lg-5">
+            <div class="card shadow-sm h-100">
+                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                    <h5 class="card-title mb-0 fw-bold">
+                        <i class="bi bi-list-check text-success me-2"></i>Mandatory Declarations
+                    </h5>
+                    <span class="badge bg-primary">9 Classes</span>
+                </div>
+                <div class="card-body p-0">
+                    <ul class="list-group list-group-flush small">
+                        {% for c_name in classes %}
+                            {% set rule = mandatory_rules.get(c_name, {}) %}
+                            <li class="list-group-item d-flex justify-content-between align-items-center py-2 px-3">
+                                <div>
+                                    <span class="fw-bold">{{ c_name }}</span>
+                                    <div class="text-muted" style="font-size: 0.75rem;">{{ rule.get('description', '') }}</div>
+                                </div>
+                                <span class="badge {% if rule.get('mandatory') %}bg-danger{% else %}bg-secondary{% endif %}">
+                                    {{ rule.get('rule_ref', 'Rule') }}
+                                </span>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const fileInput = document.getElementById('fileInput');
+    const fileInfo = document.getElementById('fileInfo');
+    const dropZone = document.getElementById('dropZone');
+
+    fileInput.addEventListener('change', function(e) {
+        if (this.files && this.files[0]) {
+            fileInfo.textContent = 'Selected: ' + this.files[0].name;
+            fileInfo.classList.remove('d-none');
+        }
+    });
+
+    ['dragenter', 'dragover'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => {
+            e.preventDefault();
+            dropZone.classList.add('border-primary', 'bg-white');
+        }, false);
+    });
+
+    ['dragleave', 'drop'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('border-primary', 'bg-white');
+        }, false);
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+        const dt = e.dataTransfer;
+        const files = dt.files;
+        if (files.length > 0) {
+            fileInput.files = files;
+            fileInfo.textContent = 'Selected: ' + files[0].name;
+            fileInfo.classList.remove('d-none');
+        }
+    });
+
+    const form = document.querySelector('form');
+    const submitBtn = document.getElementById('submitBtn');
+    if (form && submitBtn) {
+        form.addEventListener('submit', function() {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Scanning...';
+        });
+    }
+</script>
+{% endblock %}
+

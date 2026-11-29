@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container py-4">
+    <!-- Top summary card -->
+    <div class="card shadow-sm mb-4">
+        <div class="card-body p-4">
+            <div class="row align-items-center">
+                <div class="col-md-7">
+                    <span class="text-muted small">Scan ID #{{ scan.id }} &bull; {{ scan.created_at }}</span>
+                    <h2 class="fw-bold mb-1">{{ scan.filename }}</h2>
+                    <p class="text-secondary mb-0">Legal Metrology Compliance Audit Results</p>
+                </div>
+                <div class="col-md-5 text-md-end mt-3 mt-md-0">
+                    <span class="fs-4 fw-bold me-3">
+                        Score: {{ scan.compliance_score }}%
+                    </span>
+                    {% if scan.status == 'COMPLIANT' %}
+                        <span class="badge bg-success fs-6 px-3 py-2"><i class="bi bi-patch-check-fill me-1"></i> FULLY COMPLIANT</span>
+                    {% elif scan.status == 'PARTIAL' %}
+                        <span class="badge bg-warning text-dark fs-6 px-3 py-2"><i class="bi bi-exclamation-circle-fill me-1"></i> PARTIALLY COMPLIANT</span>
+                    {% else %}
+                        <span class="badge bg-danger fs-6 px-3 py-2"><i class="bi bi-x-circle-fill me-1"></i> NON COMPLIANT</span>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Images and detections -->
+    <div class="row g-4 mb-4">
+        <div class="col-lg-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header bg-white py-3">
+                    <h5 class="card-title mb-0 fw-bold"><i class="bi bi-bounding-box text-primary me-2"></i>Annotated Detections</h5>
+                </div>
+                <div class="card-body text-center p-2 bg-dark rounded-bottom">
+                    {% if scan.annotated_image_path %}
+                        <img src="{{ url_for('serve_upload', filename=scan.annotated_image_path.split('\\')[-1].split('/')[-1]) }}" class="img-fluid rounded" alt="Annotated Image" style="max-height: 480px; object-fit: contain;">
+                    {% else %}
+                        <p class="text-white-50 my-5">Annotated preview not available</p>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <div class="col-lg-6">
+            <div class="card shadow-sm h-100">
+                <div class="card-header bg-white py-3">
+                    <h5 class="card-title mb-0 fw-bold"><i class="bi bi-clipboard2-data text-info me-2"></i>Audit Summary</h5>
+                </div>
+                <div class="card-body">
+                    {% if scan.missing_mandatory %}
+                        <div class="alert alert-danger py-2" role="alert">
+                            <strong><i class="bi bi-exclamation-triangle-fill me-1"></i> Missing Mandatory Declarations:</strong>
+                            <ul class="mb-0 mt-1 ps-3">
+                                {% for item in scan.missing_mandatory %}
+                                    <li><code>{{ item }}</code></li>
+                                {% endfor %}
+                            </ul>
+                        </div>
+                    {% else %}
+                        <div class="alert alert-success py-2" role="alert">
+                            <i class="bi bi-check-circle-fill me-1"></i> All mandatory declarations detected on package!
+                        </div>
+                    {% endif %}
+
+                    <h6 class="fw-bold mt-4 mb-2">Detected Declarations ({{ scan.declarations | length }})</h6>
+                    <div class="table-responsive">
+                        <table class="table table-sm table-bordered align-middle">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Declaration Class</th>
+                                    <th>Source</th>
+                                    <th>Confidence</th>
+                                    <th>OCR Extracted Text</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for dec in scan.declarations %}
+                                    <tr>
+                                        <td>
+                                            <span class="badge bg-primary">{{ dec.class_name }}</span>
+                                        </td>
+                                        <td>
+                                            {% if dec.found_in_text %}
+                                                <span class="badge bg-info text-dark">Label text</span>
+                                            {% else %}
+                                                <span class="badge bg-secondary">YOLO box</span>
+                                            {% endif %}
+                                        </td>
+                                        <td>{{ (dec.confidence * 100) | round(1) }}%</td>
+                                        <td>
+                                            <small class="text-break">{{ dec.extracted_text if dec.extracted_text else '—' }}</small>
+                                        </td>
+                                    </tr>
+                                {% else %}
+                                    <tr>
+                                        <td colspan="4" class="text-center text-muted">No declarations detected.</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Action buttons -->
+    <div class="d-flex justify-content-between">
+        <a href="{{ url_for('index') }}" class="btn btn-outline-secondary">
+            <i class="bi bi-arrow-left me-1"></i> Scan Another Product
+        </a>
+        <a href="{{ url_for('history') }}" class="btn btn-primary">
+            <i class="bi bi-clock-history me-1"></i> View Audit History
+        </a>
+    </div>
+</div>
+{% endblock %}
+

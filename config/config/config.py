@@ -1,0 +1,105 @@
+"""
+LabelGuard AI - Configuration Module
+Defines project paths, Legal Metrology compliance rules, dataset metadata, and runtime settings.
+"""
+
+from pathlib import Path
+
+# Base Paths
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+MODELS_DIR = PROJECT_ROOT / "models"
+UPLOADS_DIR = PROJECT_ROOT / "uploads"
+DATABASE_DIR = PROJECT_ROOT / "data"
+DATABASE_PATH = DATABASE_DIR / "labelguard.db"
+
+# Ensure directories exist
+MODELS_DIR.mkdir(parents=True, exist_ok=True)
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+DATABASE_DIR.mkdir(parents=True, exist_ok=True)
+
+# Dataset Class Names (as indexed 0 to 8 in YOLO annotations)
+CLASS_NAMES = [
+    "CONSUMER_CARE",
+    "COUNTRY_OF_ORIGIN",
+    "EXPIRY_DATE",
+    "GENERIC_NAME",
+    "MANUFACTURER_DETAILS",
+    "MANUFACTURING_DATE",
+    "MRP_BLOCK",
+    "NET_QUANTITY",
+    "UNIT_SALE_PRICE",
+]
+
+CLASS_ID_TO_NAME = {i: name for i, name in enumerate(CLASS_NAMES)}
+CLASS_NAME_TO_ID = {name: i for i, name in enumerate(CLASS_NAMES)}
+
+# Legal Metrology (Packaged Commodities) Rules, 2011 - Mandatory Declarations
+MANDATORY_DECLARATIONS = {
+    "GENERIC_NAME": {
+        "rule_ref": "Rule 6(1)(a)",
+        "description": "Common or generic name of the packaged commodity",
+        "severity": "CRITICAL",
+        "mandatory": True,
+    },
+    "NET_QUANTITY": {
+        "rule_ref": "Rule 6(1)(b)",
+        "description": "Net quantity in terms of standard unit of weight, measure, or number",
+        "severity": "CRITICAL",
+        "mandatory": True,
+    },
+    "MANUFACTURING_DATE": {
+        "rule_ref": "Rule 6(1)(d)",
+        "description": "Month and year of manufacture, packing, or pre-packing",
+        "severity": "HIGH",
+        "mandatory": True,
+    },
+    "EXPIRY_DATE": {
+        "rule_ref": "Rule 6(1)(d) proviso",
+        "description": "Best before / use by date (mandatory for perishable/food/cosmetic commodities)",
+        "severity": "HIGH",
+        "mandatory": False,  # Conditional depending on commodity perishability
+    },
+    "MRP_BLOCK": {
+        "rule_ref": "Rule 6(1)(e)",
+        "description": "Maximum Retail Price (inclusive of all taxes) with 'MRP Rs.' or '₹' prefix",
+        "severity": "CRITICAL",
+        "mandatory": True,
+    },
+    "UNIT_SALE_PRICE": {
+        "rule_ref": "Rule 6(11) (2021 Amendment)",
+        "description": "Unit sale price per g/ml/piece/metre for transparent price comparison",
+        "severity": "HIGH",
+        "mandatory": False,
+    },
+    "COUNTRY_OF_ORIGIN": {
+        "rule_ref": "Rule 6(10)",
+        "description": "Country of origin or manufacture for domestic and imported goods",
+        "severity": "HIGH",
+        "mandatory": True,
+    },
+    "MANUFACTURER_DETAILS": {
+        "rule_ref": "Rule 6(1)(a)",
+        "description": "Name and complete address of the manufacturer, packer, or importer",
+        "severity": "CRITICAL",
+        "mandatory": True,
+    },
+    "CONSUMER_CARE": {
+        "rule_ref": "Rule 6(1)(n)",
+        "description": "Name, address, phone number, and email of person or office for consumer grievances",
+        "severity": "HIGH",
+        "mandatory": True,
+    },
+}
+
+# Model Settings
+YOLO_MODEL_PATH = MODELS_DIR / "best.pt"
+CONFIDENCE_THRESHOLD = 0.25
+IOU_THRESHOLD = 0.45
+IMAGE_SIZE = 512
+
+# Flask App Settings
+FLASK_HOST = "127.0.0.1"
+FLASK_PORT = 5000
+FLASK_DEBUG = True
+ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
+
