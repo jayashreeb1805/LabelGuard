@@ -50,35 +50,43 @@ def _levenshtein(a: str, b: str) -> int:
     return prev[-1]
 
 
-def fuzzy_contains(text_upper: str, keyword: str) -> bool:
-    """Check if any token or consecutive token group matches keyword within edit distance."""
+def _find_fuzzy_keyword_spans(text_upper: str, keyword: str) -> List[Tuple[int, int]]:
+    """Return (start, end) spans where token(s) match keyword within edit distance."""
     if not text_upper or not keyword:
-        return False
+        return []
 
     kw = " ".join(keyword.upper().split())
     if not kw:
-        return False
+        return []
 
     max_dist = 1 if len(kw) <= 5 else 2
-    tokens = re.findall(r"[A-Z0-9]+", text_upper.upper())
+    token_matches = list(re.finditer(r"[A-Z0-9]+", text_upper.upper()))
     kw_words = kw.split()
+    spans: List[Tuple[int, int]] = []
 
     if len(kw_words) == 1:
-        for tok in tokens:
+        for m in token_matches:
+            tok = m.group(0)
             if len(tok) < 3 or abs(len(tok) - len(kw)) > max_dist:
                 continue
             if _levenshtein(tok, kw) <= max_dist:
-                return True
-        return False
+                spans.append((m.start(), m.end()))
+        return spans
 
     n = len(kw_words)
-    for i in range(len(tokens) - n + 1):
-        candidate = " ".join(tokens[i : i + n])
+    for i in range(len(token_matches) - n + 1):
+        group = token_matches[i : i + n]
+        candidate = " ".join(m.group(0) for m in group)
         if len(candidate) < 3 or abs(len(candidate) - len(kw)) > max_dist:
             continue
         if _levenshtein(candidate, kw) <= max_dist:
-            return True
-    return False
+            spans.append((group[0].start(), group[-1].end()))
+    return spans
+
+
+def fuzzy_contains(text_upper: str, keyword: str) -> bool:
+    """Check if any token or consecutive token group matches keyword within edit distance."""
+    return bool(_find_fuzzy_keyword_spans(text_upper, keyword))
 
 
 def _is_fuzzy_enabled() -> bool:
@@ -499,6 +507,277 @@ class ComplianceEngine:
         "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12,
     }
 
+    _EXTRACT_DATE_RE = (
+        r"(?:"
+        + r"\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}"
+        + r"|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}"
+        + r"|\d{1,2}(?:ST|ND|RD|TH)?[\s,.\-]*" + MONTHS + r"[\s,.\-]*\d{2,4}"
+        + r"|" + MONTHS + r"[\s,.\-]+\d{1,2}(?:ST|ND|RD|TH)?[\s,.\-]+\d{2,4}"
+        + r"|" + MONTHS + r"[\s,.\-]*\d{2,4}"
+        + r"|\d{1,2}[-/.]\d{2,4}"
+        + r")"
+    )
+
+    def _build_full_text(self, declarations_text: Dict[str, str]) -> str:
+        """Combine FULL_IMAGE and all other readable OCR entries into normalized text."""
+        parts: List[str] = []
+        full_img = declarations_text.get("FULL_IMAGE", "")
+        if full_img and not str(full_img).startswith("[OCR Error:"):
+            parts.append(str(full_img))
+        for key, val in declarations_text.items():
+            if key != "FULL_IMAGE" and val and not str(val).startswith("[OCR Error:"):
+                parts.append(str(val))
+        cleaned = self._clean_ocr_text(" ".join(parts))
+        return re.sub(r"\s+", " ", cleaned)
+
+    @staticmethod
+    def _truncate_at(window: str, stop_pattern: str) -> str:
+        stop = re.search(stop_pattern, window, re.IGNORECASE)
+        return window[: stop.start()] if stop else window
+
+    def _extract_date_near_keywords(
+        self,
+        full_norm: str,
+        full_upper: str,
+        exact_patterns: Tuple[str, ...],
+        fuzzy_keywords: Tuple[str, ...],
+        stop_pattern: str,
+        allow_plain_date_keyword: bool = False,
+    ) -> Optional[date]:
+        """Extract a date following exact or fuzzy keywords within a short window."""
+        for pattern in exact_patterns:
+            for m in re.finditer(pattern, full_norm, re.IGNORECASE):
+                window = self._truncate_at(
+                    full_norm[m.end() : m.end() + 30], stop_pattern
+                )
+                dm = re.search(self._EXTRACT_DATE_RE, window, re.IGNORECASE)
+                if dm:
+                    parsed = self._parse_date(dm.group(0))
+                    if parsed is not None:
+                        return parsed
+
+        if allow_plain_date_keyword:
+            for m in re.finditer(
+                r"\bDATE\b.{0,15}?(" + self._EXTRACT_DATE_RE + r")",
+                full_norm,
+                re.IGNORECASE,
+            ):
+                preceding = full_upper[max(0, m.start(1) - 15) : m.start(1)]
+                if re.search(r"\b(EXP|EXPIRY|USE|BEST)\b", preceding):
+                    continue
+                if _is_fuzzy_enabled() and any(
+                    fuzzy_contains(preceding, kw)
+                    for kw in ("EXPIRY", "USE BY", "BEST BEFORE")
+                ):
+                    continue
+                parsed = self._parse_date(m.group(1))
+                if parsed is not None:
+                    return parsed
+
+        if _is_fuzzy_enabled():
+            for kw in fuzzy_keywords:
+                for _, end in _find_fuzzy_keyword_spans(full_upper, kw):
+                    window = self._truncate_at(
+                        full_norm[end : end + 30], stop_pattern
+                    )
+                    dm = re.search(self._EXTRACT_DATE_RE, window, re.IGNORECASE)
+                    if dm:
+                        parsed = self._parse_date(dm.group(0))
+                        if parsed is not None:
+                            return parsed
+
+        return None
+
+    def _extract_mfg_date_from_full_text(
+        self, full_norm: str, full_upper: str
+    ) -> Optional[date]:
+        return self._extract_date_near_keywords(
+            full_norm,
+            full_upper,
+            exact_patterns=(
+                r"\b(?:MFG|MFD|MTG|PKD|PACKED\s*ON|PACKED|PACKING|PACKAGING|M[FTEP][GQ6]|MANUFACTUR\w*)\b\.?\s*(?:DATE|DT|ON)?\s*[:.\-]?",
+            ),
+            fuzzy_keywords=("MFG", "MFD", "MANUFACTURED", "PACKED ON"),
+            stop_pattern=r"\b(?:USE\s*BY|USE\s*BEFORE|BEST\s*BEFORE|EXPIRY|EXPIRES?|EXP)\b",
+            allow_plain_date_keyword=True,
+        )
+
+    def _extract_exp_date_from_full_text(
+        self, full_norm: str, full_upper: str
+    ) -> Optional[date]:
+        return self._extract_date_near_keywords(
+            full_norm,
+            full_upper,
+            exact_patterns=(
+                r"\b(?:USE\s*BY|USE\s*BEFORE|BEST\s*BEFORE|EXPIRY|EXPIRES?|EXP)\b\.?\s*(?:DATE|DT|ON)?\s*[:.\-]?",
+            ),
+            fuzzy_keywords=("BEST BEFORE", "USE BY", "EXPIRY"),
+            stop_pattern=r"\b(?:MFG|MFD|MTG|PKD|PACKED\s*ON|MANUFACTUR\w*)\b",
+            allow_plain_date_keyword=False,
+        )
+
+    def _extract_mrp_from_full_text(
+        self, full_norm: str, full_upper: str
+    ) -> Optional[float]:
+        def _price_in_window(window: str) -> Optional[float]:
+            w = self._truncate_at(window, r"\bUNIT\s*SALE\s*PRICE\b")
+            for pm in re.finditer(
+                r"(?:₹|RS\.?|INR)?\s*[:.\-]?\s*(\d+(?:\.\d+)?)", w, re.IGNORECASE
+            ):
+                tail = w[pm.end() :]
+                if re.match(
+                    r"\s*(?:/-\s*)?(?:/|\bPER\b)\s*(?:\d+(?:\.\d+)?\s*)?[A-Za-z]+",
+                    tail,
+                    re.IGNORECASE,
+                ):
+                    continue
+                val = float(pm.group(1))
+                if val > 0:
+                    return val
+            return None
+
+        for m in re.finditer(
+            r"\b(?:M\.?R\.?P\.?|MAXIMUM\s+RETAIL\s+PRICE)\b(?:\s*\([^)]*\))?",
+            full_norm,
+            re.IGNORECASE,
+        ):
+            val = _price_in_window(full_norm[m.end() : m.end() + 35])
+            if val is not None:
+                return val
+
+        if _is_fuzzy_enabled():
+            for kw in ("MRP", "MAX RETAIL PRICE"):
+                for _, end in _find_fuzzy_keyword_spans(full_upper, kw):
+                    val = _price_in_window(full_norm[end : end + 35])
+                    if val is not None:
+                        return val
+
+        if re.search(
+            r"INCL\w*\.?\s*OF\s*ALL\s*TAXES|\b(?:MRP|PRICE|TAXES)\b", full_upper
+        ):
+            for pm in re.finditer(
+                r"(?:₹|RS\.?|INR)\s*[:.\-]?\s*(\d+(?:\.\d+)?)",
+                full_norm,
+                re.IGNORECASE,
+            ):
+                tail = full_norm[pm.end() :]
+                if re.match(
+                    r"\s*(?:/-\s*)?(?:/|\bPER\b)\s*(?:\d+(?:\.\d+)?\s*)?[A-Za-z]+",
+                    tail,
+                    re.IGNORECASE,
+                ):
+                    continue
+                val = float(pm.group(1))
+                if val > 0:
+                    return val
+
+        return None
+
+    def _extract_quantity_from_full_text(
+        self, full_norm: str, full_upper: str
+    ) -> Optional[Tuple[float, str]]:
+        stop_words = {
+            "rs", "inr", "of", "all", "taxes", "tax",
+            "month", "months", "day", "days", "year", "years", "per",
+        }
+
+        def _qty_in_window(window: str) -> Optional[Tuple[float, str]]:
+            w = self._truncate_at(
+                window, r"\b(?:UNIT\s*SALE\s*PRICE|M\.?R\.?P\.?|PER)\b"
+            )
+            for qm in re.finditer(
+                r"(?:(\d+(?:\.\d+)?)\s*[xX×]\s*)?(\d+(?:\.\d+)?)\s*([A-Za-z]+)\.?\b",
+                w,
+            ):
+                unit = qm.group(3)
+                if unit.lower() in stop_words:
+                    continue
+                mult = float(qm.group(1)) if qm.group(1) else 1.0
+                qty = float(qm.group(2)) * mult
+                if qty > 0:
+                    return qty, unit
+            return None
+
+        for m in re.finditer(
+            r"\bNET\s*(?:QUANTITY|QTY|WT|WEIGHT|CONTENTS?)?\b\.?",
+            full_norm,
+            re.IGNORECASE,
+        ):
+            parsed = _qty_in_window(full_norm[m.end() : m.end() + 30])
+            if parsed is not None:
+                return parsed
+
+        if _is_fuzzy_enabled():
+            for kw in ("NET QTY", "NET WT", "NET WEIGHT", "NET QUANTITY"):
+                for _, end in _find_fuzzy_keyword_spans(full_upper, kw):
+                    parsed = _qty_in_window(full_norm[end : end + 30])
+                    if parsed is not None:
+                        return parsed
+
+        if re.search(r"\bNET\b", full_upper):
+            for qm in re.finditer(
+                r"\b(\d+(?:\.\d+)?)\s*(KG|G|GM|GMS|MG|ML|L|LTR)\b",
+                full_norm,
+                re.IGNORECASE,
+            ):
+                preceding = full_upper[max(0, qm.start() - 10) : qm.start()]
+                if re.search(r"(?:/|\bPER)\s*$", preceding):
+                    continue
+                qty = float(qm.group(1))
+                if qty > 0:
+                    return qty, qm.group(2)
+
+        return None
+
+    def _extract_unit_price_from_full_text(
+        self, full_norm: str, full_upper: str
+    ) -> Optional[Tuple[float, float, str]]:
+        def _usp_in_window(window: str) -> Optional[Tuple[float, float, str]]:
+            for m in re.finditer(
+                r"(?:(?:₹|RS\.?|INR)\s*[:.\-]?\s*)?(\d+(?:\.\d+)?)\s*"
+                r"(?:/-\s*)?(?:/|\bPER\b)\s*(?:(\d+(?:\.\d+)?)\s*)?([A-Za-z]+)\.?\b",
+                window,
+                re.IGNORECASE,
+            ):
+                if re.match(r"\s*/\s*\d{2,4}\b", window[m.end() :]):
+                    continue
+                price = float(m.group(1))
+                ref_qty = float(m.group(2)) if m.group(2) else 1.0
+                unit = m.group(3)
+                if unit.lower() not in self._UNIT_TO_BASE:
+                    continue
+                if price > 0 and ref_qty > 0:
+                    return price, ref_qty, unit
+
+            for m in re.finditer(
+                r"\bPER\b\s*(?:(\d+(?:\.\d+)?)\s*)?([A-Za-z]+)\.?\s*[:.\-]?\s*"
+                r"(?:₹|RS\.?|INR)\s*[:.\-]?\s*(\d+(?:\.\d+)?)",
+                window,
+                re.IGNORECASE,
+            ):
+                ref_qty = float(m.group(1)) if m.group(1) else 1.0
+                unit = m.group(2)
+                price = float(m.group(3))
+                if unit.lower() not in self._UNIT_TO_BASE:
+                    continue
+                if price > 0 and ref_qty > 0:
+                    return price, ref_qty, unit
+
+            return None
+
+        for m in re.finditer(r"\bUNIT\s*SALE\s*PRICE\b", full_norm, re.IGNORECASE):
+            parsed = _usp_in_window(full_norm[m.end() : m.end() + 45])
+            if parsed is not None:
+                return parsed
+
+        if _is_fuzzy_enabled():
+            for _, end in _find_fuzzy_keyword_spans(full_upper, "UNIT SALE PRICE"):
+                parsed = _usp_in_window(full_norm[end : end + 45])
+                if parsed is not None:
+                    return parsed
+
+        return _usp_in_window(full_norm)
+
     def _check_consistency(
         self, declarations_text: Dict[str, str]
     ) -> List[Dict[str, str]]:
@@ -511,9 +790,20 @@ class ComplianceEngine:
         mfg_text = declarations_text.get("MANUFACTURING_DATE", "") or ""
         exp_text = declarations_text.get("EXPIRY_DATE", "") or ""
 
+        full_norm = self._build_full_text(declarations_text)
+        full_upper = full_norm.upper()
+
         mrp = self._parse_mrp(mrp_text)
+        if mrp is None and full_norm:
+            mrp = self._extract_mrp_from_full_text(full_norm, full_upper)
+
         qty_parsed = self._parse_quantity(qty_text)
+        if qty_parsed is None and full_norm:
+            qty_parsed = self._extract_quantity_from_full_text(full_norm, full_upper)
+
         usp_parsed = self._parse_unit_price(usp_text)
+        if usp_parsed is None and full_norm:
+            usp_parsed = self._extract_unit_price_from_full_text(full_norm, full_upper)
 
         # 1. Unit sale price vs MRP / net quantity
         if mrp is not None and qty_parsed is not None and usp_parsed is not None:
@@ -547,7 +837,12 @@ class ComplianceEngine:
                             })
 
         mfg_date = self._parse_date(mfg_text)
+        if mfg_date is None and full_norm:
+            mfg_date = self._extract_mfg_date_from_full_text(full_norm, full_upper)
+
         exp_date = self._parse_date(exp_text)
+        if exp_date is None and full_norm:
+            exp_date = self._extract_exp_date_from_full_text(full_norm, full_upper)
 
         # 2. Manufacturing date must be before expiry date
         if mfg_date is not None and exp_date is not None:

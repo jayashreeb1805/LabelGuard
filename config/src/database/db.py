@@ -37,16 +37,19 @@ def init_db() -> None:
             compliance_score REAL NOT NULL, -- percentage score (0-100)
             missing_mandatory TEXT,        -- JSON list of missing mandatory declarations
             category TEXT,
+            inconsistencies TEXT,          -- JSON list of cross-field consistency warnings
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
     )
 
-    # Safely migrate existing databases missing the nullable category column
+    # Safely migrate existing databases missing nullable columns
     cursor.execute("PRAGMA table_info(scans)")
     existing_columns = {row["name"] for row in cursor.fetchall()}
     if "category" not in existing_columns:
         cursor.execute("ALTER TABLE scans ADD COLUMN category TEXT")
+    if "inconsistencies" not in existing_columns:
+        cursor.execute("ALTER TABLE scans ADD COLUMN inconsistencies TEXT")
 
     # Table for individual declaration detections per scan
     cursor.execute(
@@ -78,6 +81,7 @@ def save_scan(
     missing_mandatory: List[str],
     declarations: List[Dict[str, Any]],
     category: Optional[str] = None,
+    inconsistencies: Optional[List[Dict[str, Any]]] = None,
 ) -> int:
     """
     Saves a complete scan result and its detected declarations into SQLite.
@@ -88,8 +92,8 @@ def save_scan(
 
     cursor.execute(
         """
-        INSERT INTO scans (filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO scans (filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category, inconsistencies)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             filename,
@@ -99,6 +103,7 @@ def save_scan(
             compliance_score,
             json.dumps(missing_mandatory),
             category,
+            json.dumps(inconsistencies) if inconsistencies is not None else None,
         ),
     )
     scan_id = cursor.lastrowid
@@ -131,7 +136,7 @@ def get_all_scans(limit: int = 50) -> List[Dict[str, Any]]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT id, filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category, created_at
+        SELECT id, filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category, inconsistencies, created_at
         FROM scans
         ORDER BY created_at DESC
         LIMIT ?
@@ -145,6 +150,7 @@ def get_all_scans(limit: int = 50) -> List[Dict[str, Any]]:
     for row in rows:
         item = dict(row)
         item["missing_mandatory"] = json.loads(item["missing_mandatory"] or "[]")
+        item["inconsistencies"] = json.loads(item.get("inconsistencies") or "[]")
         results.append(item)
     return results
 
@@ -162,6 +168,7 @@ def get_scan_details(scan_id: int) -> Optional[Dict[str, Any]]:
 
     scan_data = dict(scan_row)
     scan_data["missing_mandatory"] = json.loads(scan_data["missing_mandatory"] or "[]")
+    scan_data["inconsistencies"] = json.loads(scan_data.get("inconsistencies") or "[]")
 
     cursor.execute("SELECT * FROM declarations WHERE scan_id = ?", (scan_id,))
     dec_rows = cursor.fetchall()

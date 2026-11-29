@@ -43,6 +43,8 @@
                                         <span class="badge bg-success">COMPLIANT</span>
                                     {% elif scan.status == 'PARTIAL' %}
                                         <span class="badge bg-warning text-dark">PARTIAL</span>
+                                    {% elif scan.status == 'UNSURE' %}
+                                        <span class="badge bg-warning text-dark">UNSURE</span>
                                     {% else %}
                                         <span class="badge bg-danger">NON COMPLIANT</span>
                                     {% endif %}

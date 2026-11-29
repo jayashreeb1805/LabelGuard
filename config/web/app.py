@@ -6,6 +6,7 @@ and SQLite history logging.
 
 import os
 import sys
+import time
 from pathlib import Path
 from werkzeug.utils import secure_filename
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_from_directory
@@ -15,6 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+import config.config as _app_config
 from config.config import (
     ALLOWED_EXTENSIONS,
     CATEGORY_RULES,
@@ -23,6 +25,7 @@ from config.config import (
     FLASK_HOST,
     FLASK_PORT,
     MANDATORY_DECLARATIONS,
+    SKIP_FALLBACK_WHEN_VERIFIED,
     UPLOADS_DIR,
     YOLO_MODEL_PATH,
 )
@@ -114,6 +117,8 @@ def scan_product():
         flash(f"Please retake the photo: {', '.join(quality['reasons'])}", "warning")
         return redirect(url_for("index"))
 
+    scan_start = time.perf_counter()
+
     # 1. Run YOLOv8 Detector
     try:
         detections = det.detect(img_bgr)
@@ -144,13 +149,27 @@ def scan_product():
         else:
             declarations_text[c_name] += f" | {text}"
 
-    full_text = ocr.extract_full_image(img_bgr)
-    print("[OCR] Full image text:", repr(full_text[:1500]))
-    declarations_text["FULL_IMAGE"] = full_text
-
     # 3. Evaluate Compliance via Rules Engine
     category = (request.form.get("category") or "").strip() or None
-    report = compliance_engine.evaluate(enhanced_detections, declarations_text, category=category)
+    skip_when_verified = bool(
+        SKIP_FALLBACK_WHEN_VERIFIED and _app_config.SKIP_FALLBACK_WHEN_VERIFIED
+    )
+    fallback_used = False
+
+    if skip_when_verified:
+        report = compliance_engine.evaluate(enhanced_detections, declarations_text, category=category)
+        needs_fallback = bool(
+            report.get("missing_mandatory") or report.get("unverified_mandatory")
+        )
+    else:
+        needs_fallback = True
+
+    if needs_fallback:
+        full_text = ocr.extract_full_image(img_bgr)
+        print("[OCR] Full image text:", repr(full_text[:1500]))
+        declarations_text["FULL_IMAGE"] = full_text
+        report = compliance_engine.evaluate(enhanced_detections, declarations_text, category=category)
+        fallback_used = True
 
     # 4. Generate annotated image with bounding boxes
     annotated_img = draw_detections(img_bgr, enhanced_detections)
@@ -186,7 +205,11 @@ def scan_product():
         missing_mandatory=report["missing_mandatory"],
         declarations=saved_declarations,
         category=category,
+        inconsistencies=report.get("inconsistencies", []),
     )
+
+    scan_elapsed = time.perf_counter() - scan_start
+    print(f"Scan time: {scan_elapsed:.2f} s (fallback used: {'yes' if fallback_used else 'no'})")
 
     return redirect(url_for("view_report", scan_id=scan_id))
 

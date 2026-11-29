@@ -18,10 +18,12 @@
                     <span class="fs-4 fw-bold me-3">
                         Score: {{ scan.compliance_score }}%
                     </span>
-                    {% if scan.status == 'COMPLIANT' %}
+                    {% if scan.status == 'COMPLIANT' and not scan.inconsistencies %}
                         <span class="badge bg-success fs-6 px-3 py-2"><i class="bi bi-patch-check-fill me-1"></i> FULLY COMPLIANT</span>
                     {% elif scan.status == 'PARTIAL' %}
                         <span class="badge bg-warning text-dark fs-6 px-3 py-2"><i class="bi bi-exclamation-circle-fill me-1"></i> PARTIALLY COMPLIANT</span>
+                    {% elif scan.status == 'UNSURE' or (scan.status == 'COMPLIANT' and scan.inconsistencies) %}
+                        <span class="badge bg-warning text-dark fs-6 px-3 py-2"><i class="bi bi-exclamation-triangle-fill me-1"></i> UNSURE</span>
                     {% else %}
                         <span class="badge bg-danger fs-6 px-3 py-2"><i class="bi bi-x-circle-fill me-1"></i> NON COMPLIANT</span>
                     {% endif %}
@@ -62,10 +64,29 @@
                                 {% endfor %}
                             </ul>
                         </div>
-                    {% else %}
-                        <div class="alert alert-success py-2" role="alert">
-                            <i class="bi bi-check-circle-fill me-1"></i> All mandatory declarations detected on package!
+                    {% endif %}
+
+                    {% if scan.inconsistencies %}
+                        <div class="alert alert-warning py-2" role="alert">
+                            <strong><i class="bi bi-exclamation-triangle-fill me-1"></i> Consistency Warnings:</strong>
+                            <ul class="mb-0 mt-1 ps-3">
+                                {% for item in scan.inconsistencies %}
+                                    <li>{{ item.message if item is mapping else item }}</li>
+                                {% endfor %}
+                            </ul>
                         </div>
+                    {% endif %}
+
+                    {% if not scan.missing_mandatory and not scan.inconsistencies %}
+                        {% if scan.status == 'COMPLIANT' %}
+                            <div class="alert alert-success py-2" role="alert">
+                                <i class="bi bi-check-circle-fill me-1"></i> All mandatory declarations detected on package!
+                            </div>
+                        {% else %}
+                            <div class="alert alert-warning py-2" role="alert">
+                                <i class="bi bi-exclamation-circle-fill me-1"></i> Some declarations could not be verified automatically. Please review manually.
+                            </div>
+                        {% endif %}
                     {% endif %}
 
                     <h6 class="fw-bold mt-4 mb-2">Detected Declarations ({{ scan.declarations | length }})</h6>

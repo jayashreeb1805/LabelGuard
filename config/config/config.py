@@ -128,6 +128,9 @@ LEGAL_QUANTITY_UNITS = ["g", "kg", "mg", "ml", "l", "L", "cm", "m", "N", "nos"]
 # OCR Fuzzy Keyword Matching
 FUZZY_ENABLED = True
 
+# Skip full-image OCR fallback in /scan when all required declarations are already verified
+SKIP_FALLBACK_WHEN_VERIFIED = True
+
 # Image Quality Gate Thresholds (permissive initial defaults; tune via scripts/tune_quality.py)
 # Minimum variance of Laplacian; lower values indicate a blurry image
 BLUR_MIN = 30.0
