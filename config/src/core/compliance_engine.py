@@ -10,7 +10,9 @@ from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 import re
 
+import config.config as _app_config
 from config.config import (
+    FUZZY_ENABLED,
     LEGAL_QUANTITY_UNITS,
     MANDATORY_DECLARATIONS,
     PRICE_TOLERANCE,
@@ -27,6 +29,59 @@ DATE_PATTERN = (
 
 PHONE_PATTERN = r"(?:\+?\d[\d\s-]{7,}\d)"
 EMAIL_PATTERN = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+
+
+def _levenshtein(a: str, b: str) -> int:
+    """Compute Levenshtein edit distance between two strings."""
+    if a == b:
+        return 0
+    if len(a) < len(b):
+        a, b = b, a
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a):
+        curr = [i + 1]
+        for j, cb in enumerate(b):
+            cost = 0 if ca == cb else 1
+            curr.append(min(curr[j] + 1, prev[j + 1] + 1, prev[j] + cost))
+        prev = curr
+    return prev[-1]
+
+
+def fuzzy_contains(text_upper: str, keyword: str) -> bool:
+    """Check if any token or consecutive token group matches keyword within edit distance."""
+    if not text_upper or not keyword:
+        return False
+
+    kw = " ".join(keyword.upper().split())
+    if not kw:
+        return False
+
+    max_dist = 1 if len(kw) <= 5 else 2
+    tokens = re.findall(r"[A-Z0-9]+", text_upper.upper())
+    kw_words = kw.split()
+
+    if len(kw_words) == 1:
+        for tok in tokens:
+            if len(tok) < 3 or abs(len(tok) - len(kw)) > max_dist:
+                continue
+            if _levenshtein(tok, kw) <= max_dist:
+                return True
+        return False
+
+    n = len(kw_words)
+    for i in range(len(tokens) - n + 1):
+        candidate = " ".join(tokens[i : i + n])
+        if len(candidate) < 3 or abs(len(candidate) - len(kw)) > max_dist:
+            continue
+        if _levenshtein(candidate, kw) <= max_dist:
+            return True
+    return False
+
+
+def _is_fuzzy_enabled() -> bool:
+    return bool(FUZZY_ENABLED and _app_config.FUZZY_ENABLED)
 
 
 class ComplianceEngine:
@@ -184,6 +239,10 @@ class ComplianceEngine:
             ):
                 return True, "MRP found in the label text."
 
+            if _is_fuzzy_enabled() and re.search(r"\d", upper):
+                if any(fuzzy_contains(upper, kw) for kw in ("MRP", "MAX RETAIL PRICE")):
+                    return True, "MRP found in the label text."
+
         elif class_name == "NET_QUANTITY":
             if (
                 re.search(
@@ -236,6 +295,13 @@ class ComplianceEngine:
             ):
                 return True, "Manufacturing/packing date found in the label text."
 
+            if _is_fuzzy_enabled() and re.search(DATE_PATTERN, upper):
+                if any(
+                    fuzzy_contains(upper, kw)
+                    for kw in ("MFG", "MFD", "MANUFACTURED", "PACKED ON")
+                ):
+                    return True, "Manufacturing/packing date found in the label text."
+
         elif class_name == "EXPIRY_DATE":
             if (
                 re.search(
@@ -250,6 +316,16 @@ class ComplianceEngine:
             ):
                 return True, "Expiry / use-by date found in the label text."
 
+            if _is_fuzzy_enabled() and (
+                re.search(DATE_PATTERN, upper)
+                or re.search(r"\d+\s*MONTHS?", upper)
+            ):
+                if any(
+                    fuzzy_contains(upper, kw)
+                    for kw in ("BEST BEFORE", "USE BY", "EXPIRY")
+                ):
+                    return True, "Expiry / use-by date found in the label text."
+
         elif class_name == "CONSUMER_CARE":
             if re.search(
                 r"(CONSUMER|CUSTOMER)\s*(CARE|SERVICES?|SUPPORT|HELP)"
@@ -257,6 +333,15 @@ class ComplianceEngine:
                 upper,
             ) and (re.search(EMAIL_PATTERN, upper) or re.search(PHONE_PATTERN, upper)):
                 return True, "Consumer care details found in the label text."
+
+            if _is_fuzzy_enabled() and (
+                re.search(EMAIL_PATTERN, upper) or re.search(PHONE_PATTERN, upper)
+            ):
+                if any(
+                    fuzzy_contains(upper, kw)
+                    for kw in ("CUSTOMER CARE", "TOLL FREE")
+                ):
+                    return True, "Consumer care details found in the label text."
 
         elif class_name == "MANUFACTURER_DETAILS":
             if re.search(
@@ -269,6 +354,14 @@ class ComplianceEngine:
                 upper,
             ):
                 return True, "Manufacturer / marketer details found in the label text."
+
+            if _is_fuzzy_enabled() and re.search(
+                r"\b(PVT|LTD|LIMITED|INDUSTRIES|FOODS|HOLDINGS|PLOT|ROAD|INDIA)\b"
+                r"|\b\d{6}\b",
+                upper,
+            ):
+                if fuzzy_contains(upper, "MANUFACTURED"):
+                    return True, "Manufacturer / marketer details found in the label text."
 
         elif class_name == "COUNTRY_OF_ORIGIN":
             if re.search(r"\b(MADE IN|COUNTRY OF ORIGIN|PRODUCT OF)\b", upper):

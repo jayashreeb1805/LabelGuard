@@ -107,4 +107,7 @@ ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 PRICE_TOLERANCE = 0.05
 LEGAL_QUANTITY_UNITS = ["g", "kg", "mg", "ml", "l", "L", "cm", "m", "N", "nos"]
 
+# OCR Fuzzy Keyword Matching
+FUZZY_ENABLED = True
+
 
