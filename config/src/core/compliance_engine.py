@@ -6,10 +6,15 @@ If YOLO misses a declaration, the engine also searches the full-label
 OCR text (keywords + patterns) before calling it missing.
 """
 
-from typing import Any, Dict, List, Optional
+from datetime import date
+from typing import Any, Dict, List, Optional, Tuple
 import re
 
-from config.config import MANDATORY_DECLARATIONS
+from config.config import (
+    LEGAL_QUANTITY_UNITS,
+    MANDATORY_DECLARATIONS,
+    PRICE_TOLERANCE,
+)
 
 
 MONTHS = r"(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[A-Z]*"
@@ -137,7 +142,7 @@ class ComplianceEngine:
             (verified / required_total) * 100, 1
         ) if required_total else 0.0
 
-        return {
+        report = {
             "status": status,
             "compliance_score": score,
             "mandatory_present": verified,
@@ -151,6 +156,13 @@ class ComplianceEngine:
                 "not official legal certification."
             ),
         }
+
+        inconsistencies = self._check_consistency(declarations_text)
+        report["inconsistencies"] = inconsistencies
+        if inconsistencies and not missing:
+            report["status"] = "UNSURE"
+
+        return report
 
     # ------------------------------------------------------------------
     def _search_full_text(self, class_name: str, upper: str):
@@ -343,3 +355,258 @@ class ComplianceEngine:
             return True, "Text was extracted; manual verification is recommended."
 
         return False, "No readable text was extracted."
+
+    # ------------------------------------------------------------------
+    _UNIT_TO_BASE: Dict[str, Tuple[str, float]] = {
+        "mg": ("g", 0.001),
+        "g": ("g", 1.0),
+        "gm": ("g", 1.0),
+        "gms": ("g", 1.0),
+        "gram": ("g", 1.0),
+        "grams": ("g", 1.0),
+        "kg": ("g", 1000.0),
+        "kgs": ("g", 1000.0),
+        "kilogram": ("g", 1000.0),
+        "kilograms": ("g", 1000.0),
+        "ml": ("ml", 1.0),
+        "l": ("ml", 1000.0),
+        "ltr": ("ml", 1000.0),
+        "ltrs": ("ml", 1000.0),
+        "litre": ("ml", 1000.0),
+        "litres": ("ml", 1000.0),
+        "liter": ("ml", 1000.0),
+        "liters": ("ml", 1000.0),
+        "cm": ("m", 0.01),
+        "m": ("m", 1.0),
+        "n": ("count", 1.0),
+        "nos": ("count", 1.0),
+        "no": ("count", 1.0),
+        "pc": ("count", 1.0),
+        "pcs": ("count", 1.0),
+        "piece": ("count", 1.0),
+        "pieces": ("count", 1.0),
+        "unit": ("count", 1.0),
+        "units": ("count", 1.0),
+    }
+
+    _MONTH_MAP: Dict[str, int] = {
+        "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4,
+        "MAY": 5, "JUN": 6, "JUL": 7, "AUG": 8,
+        "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12,
+    }
+
+    def _check_consistency(
+        self, declarations_text: Dict[str, str]
+    ) -> List[Dict[str, str]]:
+        """Run cross-field consistency checks on parsed declaration values."""
+        inconsistencies: List[Dict[str, str]] = []
+
+        mrp_text = declarations_text.get("MRP_BLOCK", "") or ""
+        qty_text = declarations_text.get("NET_QUANTITY", "") or ""
+        usp_text = declarations_text.get("UNIT_SALE_PRICE", "") or ""
+        mfg_text = declarations_text.get("MANUFACTURING_DATE", "") or ""
+        exp_text = declarations_text.get("EXPIRY_DATE", "") or ""
+
+        mrp = self._parse_mrp(mrp_text)
+        qty_parsed = self._parse_quantity(qty_text)
+        usp_parsed = self._parse_unit_price(usp_text)
+
+        # 1. Unit sale price vs MRP / net quantity
+        if mrp is not None and qty_parsed is not None and usp_parsed is not None:
+            qty_val, qty_unit = qty_parsed
+            usp_price, usp_ref_qty, usp_unit = usp_parsed
+            qty_base = self._UNIT_TO_BASE.get(qty_unit.lower())
+            usp_base = self._UNIT_TO_BASE.get(usp_unit.lower())
+            if (
+                qty_base is not None
+                and usp_base is not None
+                and qty_base[0] == usp_base[0]
+            ):
+                base_qty = qty_val * qty_base[1]
+                base_usp_qty = usp_ref_qty * usp_base[1]
+                if base_qty > 0 and base_usp_qty > 0:
+                    expected_per_base = mrp / base_qty
+                    actual_per_base = usp_price / base_usp_qty
+                    if expected_per_base > 0:
+                        rel_diff = (
+                            abs(actual_per_base - expected_per_base)
+                            / expected_per_base
+                        )
+                        if rel_diff > PRICE_TOLERANCE:
+                            inconsistencies.append({
+                                "rule": "UNIT_SALE_PRICE_MISMATCH",
+                                "message": (
+                                    f"Unit sale price ({usp_price:.2f}/{usp_ref_qty:g} {usp_unit}) "
+                                    f"differs by {rel_diff * 100:.1f}% from MRP ({mrp:.2f}) / "
+                                    f"net quantity ({qty_val:g} {qty_unit})."
+                                ),
+                            })
+
+        mfg_date = self._parse_date(mfg_text)
+        exp_date = self._parse_date(exp_text)
+
+        # 2. Manufacturing date must be before expiry date
+        if mfg_date is not None and exp_date is not None:
+            if mfg_date >= exp_date:
+                inconsistencies.append({
+                    "rule": "DATE_ORDER",
+                    "message": (
+                        f"Manufacturing date ({mfg_date.isoformat()}) is not "
+                        f"before expiry date ({exp_date.isoformat()})."
+                    ),
+                })
+
+        # 3. Manufacturing date must not be in the future
+        if mfg_date is not None and mfg_date > date.today():
+            inconsistencies.append({
+                "rule": "FUTURE_MANUFACTURING_DATE",
+                "message": (
+                    f"Manufacturing date ({mfg_date.isoformat()}) is in the future."
+                ),
+            })
+
+        # 4. Net quantity unit must be in LEGAL_QUANTITY_UNITS
+        if qty_parsed is not None:
+            _, qty_unit = qty_parsed
+            legal_lower = {u.lower() for u in LEGAL_QUANTITY_UNITS}
+            if qty_unit not in LEGAL_QUANTITY_UNITS and qty_unit.lower() not in legal_lower:
+                inconsistencies.append({
+                    "rule": "LEGAL_QUANTITY_UNIT",
+                    "message": (
+                        f"Net quantity unit '{qty_unit}' is not in legal units "
+                        f"({', '.join(LEGAL_QUANTITY_UNITS)})."
+                    ),
+                })
+
+        return inconsistencies
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _clean_ocr_text(text: str) -> str:
+        text = (text or "").strip()
+        if not text or text.startswith("[OCR Error:"):
+            return ""
+        return re.sub(r"(?<=\d),(?=\d)", "", text)
+
+    def _parse_mrp(self, text: str) -> Optional[float]:
+        cleaned = self._clean_ocr_text(text)
+        if not cleaned:
+            return None
+        match = re.search(
+            r"(?:₹|RS\.?|INR)\s*[:.\-]?\s*(\d+(?:\.\d+)?)",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if not match:
+            match = re.search(
+                r"(?:M\.?R\.?P\.?|MAXIMUM\s+RETAIL\s+PRICE)[^0-9]{0,30}?(\d+(?:\.\d+)?)",
+                cleaned,
+                re.IGNORECASE,
+            )
+        if not match:
+            match = re.match(r"^\s*(\d+(?:\.\d+)?)\s*(?:/-)?\s*$", cleaned)
+        if not match:
+            return None
+        value = float(match.group(1))
+        return value if value > 0 else None
+
+    def _parse_quantity(self, text: str) -> Optional[Tuple[float, str]]:
+        cleaned = self._clean_ocr_text(text)
+        if not cleaned:
+            return None
+        match = re.search(
+            r"(?:(\d+(?:\.\d+)?)\s*[xX×]\s*)?(\d+(?:\.\d+)?)\s*([A-Za-z]+)\.?\b",
+            cleaned,
+        )
+        if not match:
+            return None
+        mult = float(match.group(1)) if match.group(1) else 1.0
+        qty = float(match.group(2)) * mult
+        unit = match.group(3)
+        if qty <= 0:
+            return None
+        return qty, unit
+
+    def _parse_unit_price(self, text: str) -> Optional[Tuple[float, float, str]]:
+        cleaned = self._clean_ocr_text(text)
+        if not cleaned:
+            return None
+        match = re.search(
+            r"(?:(?:₹|RS\.?|INR)\s*[:.\-]?\s*)?(\d+(?:\.\d+)?)\s*"
+            r"(?:/-\s*)?(?:/|\bPER\b)\s*(?:(\d+(?:\.\d+)?)\s*)?([A-Za-z]+)\.?\b",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if not match:
+            return None
+        price = float(match.group(1))
+        ref_qty = float(match.group(2)) if match.group(2) else 1.0
+        unit = match.group(3)
+        if price <= 0 or ref_qty <= 0:
+            return None
+        return price, ref_qty, unit
+
+    def _parse_date(self, text: str) -> Optional[date]:
+        cleaned = self._clean_ocr_text(text).upper()
+        if not cleaned:
+            return None
+
+        def _norm_year(y_str: str) -> int:
+            y = int(y_str)
+            if len(y_str) <= 2:
+                return 2000 + y if y < 80 else 1900 + y
+            return y
+
+        def _make_date(y: int, m: int, d: int) -> Optional[date]:
+            try:
+                return date(y, m, d)
+            except ValueError:
+                return None
+
+        # 1. YYYY-MM-DD / YYYY/MM/DD
+        m = re.search(r"\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b", cleaned)
+        if m:
+            return _make_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+        # 2. DD/MM/YYYY or DD-MM-YY
+        m = re.search(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b", cleaned)
+        if m:
+            a, b, y = int(m.group(1)), int(m.group(2)), _norm_year(m.group(3))
+            day, month = (b, a) if (b > 12 and a <= 12) else (a, b)
+            return _make_date(y, month, day)
+
+        # 3. DD MON YYYY
+        m = re.search(
+            r"\b(\d{1,2})(?:ST|ND|RD|TH)?[\s,.\-]*(" + MONTHS + r")[\s,.\-]*(\d{2,4})\b",
+            cleaned,
+        )
+        if m:
+            month = self._MONTH_MAP.get(m.group(2)[:3])
+            if month:
+                return _make_date(_norm_year(m.group(3)), month, int(m.group(1)))
+
+        # 4. MON DD, YYYY
+        m = re.search(
+            r"\b(" + MONTHS + r")[\s,.\-]+(\d{1,2})(?:ST|ND|RD|TH)?[\s,.\-]+(\d{2,4})\b",
+            cleaned,
+        )
+        if m:
+            month = self._MONTH_MAP.get(m.group(1)[:3])
+            if month:
+                return _make_date(_norm_year(m.group(3)), month, int(m.group(2)))
+
+        # 5. MM/YYYY or MM/YY
+        m = re.search(r"\b(\d{1,2})[-/.](\d{2,4})\b", cleaned)
+        if m:
+            month, year = int(m.group(1)), _norm_year(m.group(2))
+            if 1 <= month <= 12:
+                return _make_date(year, month, 1)
+
+        # 6. MON YYYY or MON YY
+        m = re.search(r"\b(" + MONTHS + r")[\s,.\-]*(\d{2,4})\b", cleaned)
+        if m:
+            month = self._MONTH_MAP.get(m.group(1)[:3])
+            if month:
+                return _make_date(_norm_year(m.group(2)), month, 1)
+
+        return None

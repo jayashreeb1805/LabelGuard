@@ -103,3 +103,8 @@ FLASK_PORT = 5000
 FLASK_DEBUG = True
 ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 
+# Cross-Field Consistency Rules
+PRICE_TOLERANCE = 0.05
+LEGAL_QUANTITY_UNITS = ["g", "kg", "mg", "ml", "l", "L", "cm", "m", "N", "nos"]
+
+
