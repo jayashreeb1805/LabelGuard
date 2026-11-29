@@ -17,6 +17,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from config.config import (
     ALLOWED_EXTENSIONS,
+    CATEGORY_RULES,
     CLASS_NAMES,
     FLASK_DEBUG,
     FLASK_HOST,
@@ -67,6 +68,7 @@ def index():
         model_ready=model_ready,
         mandatory_rules=MANDATORY_DECLARATIONS,
         classes=CLASS_NAMES,
+        categories=list(CATEGORY_RULES.keys()),
     )
 
 
@@ -147,7 +149,8 @@ def scan_product():
     declarations_text["FULL_IMAGE"] = full_text
 
     # 3. Evaluate Compliance via Rules Engine
-    report = compliance_engine.evaluate(enhanced_detections, declarations_text)
+    category = (request.form.get("category") or "").strip() or None
+    report = compliance_engine.evaluate(enhanced_detections, declarations_text, category=category)
 
     # 4. Generate annotated image with bounding boxes
     annotated_img = draw_detections(img_bgr, enhanced_detections)
@@ -182,6 +185,7 @@ def scan_product():
         compliance_score=report["compliance_score"],
         missing_mandatory=report["missing_mandatory"],
         declarations=saved_declarations,
+        category=category,
     )
 
     return redirect(url_for("view_report", scan_id=scan_id))

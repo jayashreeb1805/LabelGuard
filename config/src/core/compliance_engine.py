@@ -12,6 +12,7 @@ import re
 
 import config.config as _app_config
 from config.config import (
+    CATEGORY_RULES,
     FUZZY_ENABLED,
     LEGAL_QUANTITY_UNITS,
     MANDATORY_DECLARATIONS,
@@ -88,6 +89,7 @@ class ComplianceEngine:
 
     def __init__(self):
         self.rules = MANDATORY_DECLARATIONS
+        self.category_rules = CATEGORY_RULES
 
     # ------------------------------------------------------------------
     def evaluate(
@@ -112,6 +114,12 @@ class ComplianceEngine:
         )
         full_upper = re.sub(r"\s+", " ", full_text.upper())
 
+        required_set = (
+            set(self.category_rules[category])
+            if category and category in self.category_rules
+            else None
+        )
+
         details = []
         verified = 0
         required_total = 0
@@ -120,10 +128,13 @@ class ComplianceEngine:
 
         for class_name, rule in self.rules.items():
 
-            is_required = rule.get("mandatory", False)
+            if required_set is not None:
+                is_required = class_name in required_set
+            else:
+                is_required = rule.get("mandatory", False)
 
-            if class_name == "COUNTRY_OF_ORIGIN":
-                is_required = country_of_origin_applicable is True
+                if class_name == "COUNTRY_OF_ORIGIN":
+                    is_required = country_of_origin_applicable is True
 
             if is_required:
                 required_total += 1

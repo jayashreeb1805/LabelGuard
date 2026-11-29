@@ -57,6 +57,16 @@
                             <div id="fileInfo" class="mt-3 text-success fw-bold d-none"></div>
                         </div>
 
+                        <div class="mb-3">
+                            <label for="categorySelect" class="form-label fw-semibold">Product Category</label>
+                            <select name="category" id="categorySelect" class="form-select">
+                                <option value="">Default (General Rules)</option>
+                                {% for cat in categories %}
+                                    <option value="{{ cat }}">{{ cat }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+
                         <div class="d-grid">
                             <button type="submit" class="btn btn-primary btn-lg" id="submitBtn" {% if not model_ready %}disabled{% endif %}>
                                 <i class="bi bi-search me-2"></i>Run Legal Metrology Audit

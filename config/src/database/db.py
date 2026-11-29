@@ -36,10 +36,17 @@ def init_db() -> None:
             status TEXT NOT NULL,           -- 'COMPLIANT', 'NON_COMPLIANT', 'PARTIAL'
             compliance_score REAL NOT NULL, -- percentage score (0-100)
             missing_mandatory TEXT,        -- JSON list of missing mandatory declarations
+            category TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
     )
+
+    # Safely migrate existing databases missing the nullable category column
+    cursor.execute("PRAGMA table_info(scans)")
+    existing_columns = {row["name"] for row in cursor.fetchall()}
+    if "category" not in existing_columns:
+        cursor.execute("ALTER TABLE scans ADD COLUMN category TEXT")
 
     # Table for individual declaration detections per scan
     cursor.execute(
@@ -70,6 +77,7 @@ def save_scan(
     compliance_score: float,
     missing_mandatory: List[str],
     declarations: List[Dict[str, Any]],
+    category: Optional[str] = None,
 ) -> int:
     """
     Saves a complete scan result and its detected declarations into SQLite.
@@ -80,8 +88,8 @@ def save_scan(
 
     cursor.execute(
         """
-        INSERT INTO scans (filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO scans (filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
         (
             filename,
@@ -90,6 +98,7 @@ def save_scan(
             status,
             compliance_score,
             json.dumps(missing_mandatory),
+            category,
         ),
     )
     scan_id = cursor.lastrowid
@@ -122,7 +131,7 @@ def get_all_scans(limit: int = 50) -> List[Dict[str, Any]]:
     cursor = conn.cursor()
     cursor.execute(
         """
-        SELECT id, filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, created_at
+        SELECT id, filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category, created_at
         FROM scans
         ORDER BY created_at DESC
         LIMIT ?

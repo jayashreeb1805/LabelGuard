@@ -9,7 +9,10 @@
                 <div class="col-md-7">
                     <span class="text-muted small">Scan ID #{{ scan.id }} &bull; {{ scan.created_at }}</span>
                     <h2 class="fw-bold mb-1">{{ scan.filename }}</h2>
-                    <p class="text-secondary mb-0">Legal Metrology Compliance Audit Results</p>
+                    <p class="text-secondary mb-0">
+                        Legal Metrology Compliance Audit Results &bull; Category:
+                        <span class="badge bg-light text-dark border">{{ scan.category or 'Default' }}</span>
+                    </p>
                 </div>
                 <div class="col-md-5 text-md-end mt-3 mt-md-0">
                     <span class="fs-4 fw-bold me-3">

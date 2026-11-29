@@ -91,6 +91,24 @@ MANDATORY_DECLARATIONS = {
     },
 }
 
+# Product category -> required declaration names (keys from MANDATORY_DECLARATIONS).
+# NOTE: Draft mapping — must be checked against the Legal Metrology (Packaged Commodities) Rules, 2011.
+_BASE_REQUIRED_DECLARATIONS = [
+    "GENERIC_NAME",
+    "NET_QUANTITY",
+    "MANUFACTURING_DATE",
+    "MRP_BLOCK",
+    "MANUFACTURER_DETAILS",
+    "CONSUMER_CARE",
+]
+
+CATEGORY_RULES = {
+    "Food": [*_BASE_REQUIRED_DECLARATIONS, "EXPIRY_DATE"],
+    "Cosmetics/Drugs": [*_BASE_REQUIRED_DECLARATIONS, "EXPIRY_DATE"],
+    "Electronics/Other": list(_BASE_REQUIRED_DECLARATIONS),
+    "Imported goods": [*_BASE_REQUIRED_DECLARATIONS, "COUNTRY_OF_ORIGIN"],
+}
+
 # Model Settings
 YOLO_MODEL_PATH = MODELS_DIR / "best.pt"
 CONFIDENCE_THRESHOLD = 0.25
