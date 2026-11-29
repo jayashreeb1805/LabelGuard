@@ -29,7 +29,7 @@ from src.database.db import init_db, save_scan, get_all_scans, get_scan_details
 from src.core.detector import PackageDeclarationDetector
 from src.core.ocr_engine import OCREngine
 from src.core.compliance_engine import ComplianceEngine
-from src.utils.image_utils import load_image, save_image, crop_bbox, draw_detections
+from src.utils.image_utils import load_image, save_image, crop_bbox, draw_detections, check_image_quality
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.secret_key = os.urandom(24)
@@ -105,6 +105,11 @@ def scan_product():
     img_bgr = load_image(upload_path)
     if img_bgr is None:
         flash("Could not read uploaded image.", "danger")
+        return redirect(url_for("index"))
+
+    quality = check_image_quality(img_bgr)
+    if not quality["ok"]:
+        flash(f"Please retake the photo: {', '.join(quality['reasons'])}", "warning")
         return redirect(url_for("index"))
 
     # 1. Run YOLOv8 Detector

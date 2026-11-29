@@ -4,8 +4,17 @@ Handles image reading, preprocessing for OCR, drawing bounding boxes, and visual
 """
 
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 import numpy as np
+
+from config.config import (
+    BLUR_MIN,
+    BRIGHTNESS_MAX,
+    BRIGHTNESS_MIN,
+    GLARE_MAX_PCT,
+    GLARE_PIXEL_THRESHOLD,
+    MIN_SIDE,
+)
 
 # Lazy import check for cv2
 try:
@@ -44,6 +53,48 @@ def load_image(image_path: Union[str, Path]) -> Optional[np.ndarray]:
     img_array = np.fromfile(path_str, dtype=np.uint8)
     img = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
     return img
+
+
+def check_image_quality(img_bgr: np.ndarray) -> Dict[str, Any]:
+    """
+    Evaluates image quality for packaging scanning (blur, brightness, glare, resolution).
+    Returns {"ok": bool, "reasons": [...], "blur": float, "brightness": float, "glare_pct": float}.
+    """
+    _require_opencv()
+    if img_bgr is None or img_bgr.size == 0:
+        return {
+            "ok": False,
+            "reasons": ["empty or unreadable image"],
+            "blur": 0.0,
+            "brightness": 0.0,
+            "glare_pct": 0.0,
+        }
+
+    gray = img_bgr if img_bgr.ndim == 2 else cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    blur = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    brightness = float(np.mean(gray))
+    glare_pct = float(np.mean(gray >= GLARE_PIXEL_THRESHOLD) * 100.0)
+    min_side = min(img_bgr.shape[:2])
+
+    reasons: List[str] = []
+    if blur < BLUR_MIN:
+        reasons.append("image is too blurry")
+    if brightness < BRIGHTNESS_MIN:
+        reasons.append("image is too dark")
+    elif brightness > BRIGHTNESS_MAX:
+        reasons.append("image is too bright")
+    if glare_pct > GLARE_MAX_PCT:
+        reasons.append("too much glare")
+    if min_side < MIN_SIDE:
+        reasons.append("resolution is too low")
+
+    return {
+        "ok": len(reasons) == 0,
+        "reasons": reasons,
+        "blur": blur,
+        "brightness": brightness,
+        "glare_pct": glare_pct,
+    }
 
 
 def save_image(image: np.ndarray, output_path: Union[str, Path]) -> bool:

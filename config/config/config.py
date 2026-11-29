@@ -110,4 +110,17 @@ LEGAL_QUANTITY_UNITS = ["g", "kg", "mg", "ml", "l", "L", "cm", "m", "N", "nos"]
 # OCR Fuzzy Keyword Matching
 FUZZY_ENABLED = True
 
+# Image Quality Gate Thresholds (permissive initial defaults; tune via scripts/tune_quality.py)
+# Minimum variance of Laplacian; lower values indicate a blurry image
+BLUR_MIN = 30.0
+# Acceptable mean grayscale brightness range (0-255); outside indicates too dark or too bright
+BRIGHTNESS_MIN = 30.0
+BRIGHTNESS_MAX = 230.0
+# Grayscale intensity threshold (0-255) above which a pixel is considered near-white glare
+GLARE_PIXEL_THRESHOLD = 245
+# Maximum allowed percentage (0-100) of near-white pixels before flagging glare
+GLARE_MAX_PCT = 25.0
+# Minimum length in pixels for the shortest image dimension (width or height)
+MIN_SIDE = 240
+
 
