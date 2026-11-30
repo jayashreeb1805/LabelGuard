@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from werkzeug.utils import secure_filename
 from flask import Flask, Response, render_template, request, redirect, url_for, flash, jsonify, send_from_directory
@@ -286,6 +287,7 @@ def _run_batch_job(job_id: str, file_items: list, category: str | None) -> None:
     """Process batch images sequentially in a single background thread."""
     for upload_path, original_filename in file_items:
         result = process_image(upload_path, category=category, original_filename=original_filename)
+        result.setdefault("scanned_at", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
         with _batch_lock:
             job = BATCH_JOBS.get(job_id)
             if job is not None:

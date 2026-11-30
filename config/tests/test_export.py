@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,7 +54,7 @@ def test_row_with_missing_item_and_warnings():
         "chips.jpg",
         "NON_COMPLIANT",
         "75.0",
-        "6/8",
+        "6 of 8",
         "NET_QUANTITY; MRP_BLOCK",
         "EXP before MFG",
         "1.25",
@@ -127,9 +128,50 @@ def test_batch_export_route_risk_order_rejected_and_404():
         # Rejected row comes first in risk order
         assert rows[1][1] == "blurry.jpg"
         assert rows[1][2] == "REJECTED"
+        assert rows[1][4] == ""
         assert rows[1][6] == "Image too blurry"
         assert rows[2][1] == "ok.jpg"
         assert rows[2][2] == "COMPLIANT"
+        assert rows[2][4] == "8 of 8"
+    finally:
+        with web_app._batch_lock:
+            web_app.BATCH_JOBS.pop(job_id, None)
+
+
+def test_batch_job_fills_scanned_at():
+    client = web_app.app.test_client()
+    job_id = "testjob_ts"
+    with web_app._batch_lock:
+        web_app.BATCH_JOBS[job_id] = {
+            "total": 1,
+            "done": 0,
+            "category": "Food",
+            "results": [],
+        }
+
+    fake_result = {
+        "filename": "ok.jpg",
+        "rejected": False,
+        "reasons": [],
+        "status": "COMPLIANT",
+        "score": 100.0,
+        "missing_items": [],
+        "inconsistencies": [],
+        "scan_time": 0.42,
+        "scan_id": 11,
+        "mandatory_present": 3,
+        "mandatory_total": 6,
+    }
+    try:
+        with patch.object(web_app, "process_image", return_value=fake_result):
+            web_app._run_batch_job(job_id, [(Path("ok.jpg"), "ok.jpg")], "Food")
+
+        resp = client.get(f"/batch/{job_id}/export.csv")
+        assert resp.status_code == 200
+        rows = _parse_csv(resp.data.decode("utf-8"))
+        assert len(rows) == 2
+        assert rows[1][4] == "3 of 6"
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", rows[1][9])
     finally:
         with web_app._batch_lock:
             web_app.BATCH_JOBS.pop(job_id, None)
@@ -178,5 +220,6 @@ if __name__ == "__main__":
     test_row_with_missing_item_and_warnings()
     test_csv_injection_prefix()
     test_batch_export_route_risk_order_rejected_and_404()
+    test_batch_job_fills_scanned_at()
     test_history_export_route()
-    print("Passed 5/5 export tests.")
+    print("Passed 6/6 export tests.")

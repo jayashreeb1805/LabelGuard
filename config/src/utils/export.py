@@ -5,6 +5,7 @@ Formats batch and history audit records into Excel-safe CSV text.
 
 import csv
 import io
+import re
 from typing import Any, Iterable, Mapping
 
 CSV_COLUMNS = [
@@ -21,6 +22,18 @@ CSV_COLUMNS = [
 ]
 
 _INJECTION_PREFIXES = ("=", "+", "-", "@")
+_SLASH_RATIO_RE = re.compile(r"^\s*(\d+)\s*/\s*(\d+)\s*$")
+
+
+def _format_declarations_present(value: Any) -> str:
+    """Format 'X/Y' counts as 'X of Y' so Excel does not parse them as dates."""
+    if value is None:
+        return ""
+    text = str(value)
+    match = _SLASH_RATIO_RE.match(text)
+    if match:
+        return f"{match.group(1)} of {match.group(2)}"
+    return text
 
 
 def _sanitize_cell(value: Any) -> str:
@@ -69,7 +82,7 @@ def rows_to_csv(rows: Iterable[Mapping[str, Any]]) -> str:
             row.get("filename", ""),
             row.get("status", ""),
             "" if score is None else score,
-            row.get("declarations_present", ""),
+            _format_declarations_present(row.get("declarations_present", "")),
             _join_list_or_str(missing),
             _join_list_or_str(warnings, _format_warning),
             row.get("scan_time", ""),
