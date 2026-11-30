@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="card shadow-sm mb-4">
+        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+            <h5 class="card-title mb-0 fw-bold">
+                <i class="bi bi-collection text-primary me-2"></i>Batch Audit Progress
+            </h5>
+            <span class="badge bg-secondary" id="progressText">0 / {{ total }} processed</span>
+        </div>
+        <div class="card-body">
+            <div class="progress" style="height: 22px;">
+                <div class="progress-bar progress-bar-striped progress-bar-animated" id="progressBar"
+                     role="progressbar" style="width: 0%" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">
+                    0%
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+            <h5 class="card-title mb-0 fw-bold">Results (Sorted by Risk)</h5>
+            <a href="{{ url_for('batch') }}" class="btn btn-sm btn-outline-primary">
+                <i class="bi bi-plus-lg me-1"></i>New Batch
+            </a>
+        </div>
+        <div class="card-body p-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Filename</th>
+                            <th>Status</th>
+                            <th>Declarations Present</th>
+                            <th>Missing Items</th>
+                            <th>Warnings</th>
+                            <th>Scan Time</th>
+                            <th class="text-end">Report</th>
+                        </tr>
+                    </thead>
+                    <tbody id="resultsBody">
+                        <tr>
+                            <td colspan="7" class="text-center py-4 text-muted">
+                                Starting batch scan...
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const statusUrl = "{{ url_for('batch_status_api', job_id=job_id) }}";
+    const progressBar = document.getElementById('progressBar');
+    const progressText = document.getElementById('progressText');
+    const resultsBody = document.getElementById('resultsBody');
+
+    function escapeHtml(text) {
+        const div = document.createElement('div');
+        div.textContent = text == null ? '' : String(text);
+        return div.innerHTML;
+    }
+
+    function renderStatusBadge(row) {
+        if (row.rejected) {
+            const reasons = (row.reasons || []).join(', ');
+            return `<span class="badge bg-danger">REJECTED (${escapeHtml(reasons)})</span>`;
+        }
+        if (row.status === 'COMPLIANT') {
+            return '<span class="badge bg-success">COMPLIANT</span>';
+        }
+        if (row.status === 'UNSURE' || row.status === 'PARTIAL') {
+            return `<span class="badge bg-warning text-dark">${escapeHtml(row.status)}</span>`;
+        }
+        return `<span class="badge bg-danger">${escapeHtml(row.status)}</span>`;
+    }
+
+    function renderRows(results) {
+        if (!results || results.length === 0) {
+            return;
+        }
+        resultsBody.innerHTML = results.map(row => {
+            const declText = row.rejected
+                ? '<span class="text-muted">—</span>'
+                : `${row.mandatory_present}/${row.mandatory_total} (${row.score}%)`;
+            const missingText = row.rejected
+                ? '<span class="text-muted">—</span>'
+                : (row.missing_items && row.missing_items.length > 0
+                    ? `<small class="text-danger">${escapeHtml(row.missing_items.join(', '))}</small>`
+                    : '<small class="text-success">None</small>');
+            const warnings = row.inconsistencies || [];
+            const warningText = row.rejected
+                ? '<span class="text-muted">—</span>'
+                : (warnings.length > 0
+                    ? `<span class="badge bg-warning text-dark">${warnings.length} warning(s)</span>`
+                    : '<small class="text-muted">None</small>');
+            const timeText = row.rejected
+                ? '<span class="text-muted">—</span>'
+                : `${Number(row.scan_time || 0).toFixed(2)} s`;
+            const reportLink = row.scan_id
+                ? `<a href="/report/${row.scan_id}" class="btn btn-sm btn-outline-primary">View Report</a>`
+                : '<span class="text-muted">—</span>';
+
+            return `
+                <tr>
+                    <td class="fw-semibold">${escapeHtml(row.filename)}</td>
+                    <td>${renderStatusBadge(row)}</td>
+                    <td>${declText}</td>
+                    <td>${missingText}</td>
+                    <td>${warningText}</td>
+                    <td>${timeText}</td>
+                    <td class="text-end">${reportLink}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    let pollTimer = null;
+
+    async function pollStatus() {
+        try {
+            const resp = await fetch(statusUrl);
+            if (!resp.ok) return;
+            const data = await resp.json();
+            const total = data.total || 0;
+            const done = data.done || 0;
+            const pct = total > 0 ? Math.round((done / total) * 100) : 100;
+
+            progressText.textContent = `${done} / ${total} processed`;
+            progressBar.style.width = `${pct}%`;
+            progressBar.setAttribute('aria-valuenow', pct);
+            progressBar.textContent = `${pct}%`;
+
+            renderRows(data.results);
+
+            if (done >= total && pollTimer !== null) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+                progressBar.classList.remove('progress-bar-animated', 'progress-bar-striped');
+                progressBar.classList.add('bg-success');
+            }
+        } catch (err) {
+            console.error('Batch poll error:', err);
+        }
+    }
+
+    pollStatus();
+    pollTimer = setInterval(pollStatus, 2000);
+</script>
+{% endblock %}

@@ -6,7 +6,9 @@ and SQLite history logging.
 
 import os
 import sys
+import threading
 import time
+import uuid
 from pathlib import Path
 from werkzeug.utils import secure_filename
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_from_directory
@@ -91,6 +93,205 @@ def index():
     )
 
 
+# Batch job state: job_id -> {"total": int, "done": int, "results": list}
+BATCH_JOBS = {}
+_batch_lock = threading.Lock()
+
+_RISK_ORDER = {
+    "REJECTED": 0,
+    "NON_COMPLIANT": 1,
+    "UNSURE": 2,
+    "PARTIAL": 2,
+    "COMPLIANT": 3,
+}
+
+
+def _risk_sort_key(result: dict) -> int:
+    if result.get("rejected"):
+        return 0
+    return _RISK_ORDER.get(result.get("status", ""), 4)
+
+
+def process_image(path, category=None, original_filename=None) -> dict:
+    """Run quality gate, detection, OCR, compliance check, annotation, and DB save on one image."""
+    image_path = Path(path)
+    filename = original_filename or image_path.name
+    category = (category or "").strip() or None
+
+    img_bgr = load_image(image_path)
+    if img_bgr is None:
+        return {
+            "filename": filename,
+            "rejected": True,
+            "reasons": ["Could not read uploaded image."],
+            "error": "Could not read uploaded image.",
+            "status": "REJECTED",
+            "score": 0.0,
+            "missing_items": [],
+            "inconsistencies": [],
+            "scan_time": 0.0,
+            "scan_id": None,
+            "mandatory_present": 0,
+            "mandatory_total": 0,
+        }
+
+    quality = check_image_quality(img_bgr)
+    if not quality["ok"]:
+        return {
+            "filename": filename,
+            "rejected": True,
+            "reasons": list(quality["reasons"]),
+            "status": "REJECTED",
+            "score": 0.0,
+            "missing_items": [],
+            "inconsistencies": [],
+            "scan_time": 0.0,
+            "scan_id": None,
+            "mandatory_present": 0,
+            "mandatory_total": 0,
+        }
+
+    scan_start = time.perf_counter()
+
+    # 1. Run YOLOv8 Detector
+    det = get_detector()
+    try:
+        detections = det.detect(img_bgr)
+    except Exception as e:
+        return {
+            "filename": filename,
+            "rejected": True,
+            "reasons": [f"Error during object detection: {e}"],
+            "error": f"Error during object detection: {e}",
+            "status": "REJECTED",
+            "score": 0.0,
+            "missing_items": [],
+            "inconsistencies": [],
+            "scan_time": 0.0,
+            "scan_id": None,
+            "mandatory_present": 0,
+            "mandatory_total": 0,
+        }
+
+    # 2. Run OCR on detected bounding boxes
+    ocr = ocr_engine
+    declarations_text = {}
+    enhanced_detections = []
+
+    for item in detections:
+        c_name = item["class_name"]
+        bbox = item["bbox"]
+        cropped = crop_bbox(img_bgr, bbox)
+
+        text = ""
+        try:
+            text = ocr.extract_text(cropped)
+        except Exception as e:
+            text = f"[OCR Skipped: {e}]"
+
+        item["extracted_text"] = text
+        enhanced_detections.append(item)
+        if c_name not in declarations_text:
+            declarations_text[c_name] = text
+        else:
+            declarations_text[c_name] += f" | {text}"
+
+    # 3. Evaluate Compliance via Rules Engine
+    skip_when_verified = bool(
+        SKIP_FALLBACK_WHEN_VERIFIED and _app_config.SKIP_FALLBACK_WHEN_VERIFIED
+    )
+    fallback_used = False
+
+    if skip_when_verified:
+        report = compliance_engine.evaluate(enhanced_detections, declarations_text, category=category)
+        needs_fallback = bool(
+            report.get("missing_mandatory") or report.get("unverified_mandatory")
+        )
+    else:
+        needs_fallback = True
+
+    if needs_fallback:
+        full_text = ocr.extract_full_image(img_bgr)
+        print("[OCR] Full image text:", repr(full_text[:1500]))
+        declarations_text["FULL_IMAGE"] = full_text
+        report = compliance_engine.evaluate(enhanced_detections, declarations_text, category=category)
+        fallback_used = True
+
+    # 4. Generate annotated image with bounding boxes
+    annotated_img = draw_detections(img_bgr, enhanced_detections)
+    annotated_filename = f"annotated_{image_path.name}"
+    annotated_path = UPLOADS_DIR / annotated_filename
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    save_image(annotated_img, annotated_path)
+
+    # 5. Save audit record to SQLite database
+    yolo_conf_map = {item["class_name"]: item.get("confidence", 0.0) for item in enhanced_detections}
+    yolo_bbox_map = {item["class_name"]: item.get("bbox", []) for item in enhanced_detections}
+
+    saved_declarations = []
+    for d in report.get("declarations", []):
+        if d.get("is_valid") is True or d.get("is_detected"):
+            c_name = d["class_name"]
+            is_text = bool(d.get("found_in_text"))
+            matched_text = d.get("matched_text", "")
+            saved_declarations.append({
+                "class_name": c_name,
+                "confidence": yolo_conf_map.get(c_name, 1.0 if d.get("is_valid") is True else 0.0),
+                "bbox": yolo_bbox_map.get(c_name, []),
+                "extracted_text": d.get("extracted_text") or d.get("remarks", ""),
+                "is_valid": d.get("is_valid", True),
+                "found_in_text": is_text,
+                "notes": (
+                    f"found_in_text:{matched_text}"
+                    if is_text and matched_text
+                    else ("found_in_text" if is_text else "yolo")
+                ),
+            })
+
+    scan_id = save_scan(
+        filename=filename,
+        image_path=str(image_path),
+        annotated_image_path=str(annotated_path),
+        status=report["status"],
+        compliance_score=report["compliance_score"],
+        missing_mandatory=report["missing_mandatory"],
+        declarations=saved_declarations,
+        category=category,
+        inconsistencies=report.get("inconsistencies", []),
+    )
+
+    scan_elapsed = time.perf_counter() - scan_start
+    print(f"Scan time: {scan_elapsed:.2f} s (fallback used: {'yes' if fallback_used else 'no'})")
+
+    counts = {"category": category, "compliance_score": report["compliance_score"]}
+    _attach_declaration_counts(counts)
+
+    return {
+        "filename": filename,
+        "rejected": False,
+        "reasons": [],
+        "status": report["status"],
+        "score": report["compliance_score"],
+        "missing_items": report["missing_mandatory"],
+        "inconsistencies": report.get("inconsistencies", []),
+        "scan_time": round(scan_elapsed, 2),
+        "scan_id": scan_id,
+        "mandatory_present": counts["mandatory_present"],
+        "mandatory_total": counts["mandatory_total"],
+    }
+
+
+def _run_batch_job(job_id: str, file_items: list, category: str | None) -> None:
+    """Process batch images sequentially in a single background thread."""
+    for upload_path, original_filename in file_items:
+        result = process_image(upload_path, category=category, original_filename=original_filename)
+        with _batch_lock:
+            job = BATCH_JOBS.get(job_id)
+            if job is not None:
+                job["results"].append(result)
+                job["done"] += 1
+
+
 @app.route("/scan", methods=["POST"])
 def scan_product():
     if "file" not in request.files:
@@ -120,119 +321,99 @@ def scan_product():
     filename = secure_filename(file.filename)
     unique_name = f"{Path(filename).stem}_{os.urandom(4).hex()}{Path(filename).suffix}"
     upload_path = UPLOADS_DIR / unique_name
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     file.save(str(upload_path))
 
-    # Load image for processing
-    img_bgr = load_image(upload_path)
-    if img_bgr is None:
-        flash("Could not read uploaded image.", "danger")
-        return redirect(url_for("index"))
-
-    quality = check_image_quality(img_bgr)
-    if not quality["ok"]:
-        flash(f"Please retake the photo: {', '.join(quality['reasons'])}", "warning")
-        return redirect(url_for("index"))
-
-    scan_start = time.perf_counter()
-
-    # 1. Run YOLOv8 Detector
-    try:
-        detections = det.detect(img_bgr)
-    except Exception as e:
-        flash(f"Error during object detection: {e}", "danger")
-        return redirect(url_for("index"))
-
-    # 2. Run OCR on detected bounding boxes
-    ocr = ocr_engine
-    declarations_text = {}
-    enhanced_detections = []
-
-    for item in detections:
-        c_name = item["class_name"]
-        bbox = item["bbox"]
-        cropped = crop_bbox(img_bgr, bbox)
-
-        text = ""
-        try:
-            text = ocr.extract_text(cropped)
-        except Exception as e:
-            text = f"[OCR Skipped: {e}]"
-
-        item["extracted_text"] = text
-        enhanced_detections.append(item)
-        if c_name not in declarations_text:
-            declarations_text[c_name] = text
-        else:
-            declarations_text[c_name] += f" | {text}"
-
-    # 3. Evaluate Compliance via Rules Engine
     category = (request.form.get("category") or "").strip() or None
-    skip_when_verified = bool(
-        SKIP_FALLBACK_WHEN_VERIFIED and _app_config.SKIP_FALLBACK_WHEN_VERIFIED
-    )
-    fallback_used = False
+    result = process_image(upload_path, category=category, original_filename=filename)
 
-    if skip_when_verified:
-        report = compliance_engine.evaluate(enhanced_detections, declarations_text, category=category)
-        needs_fallback = bool(
-            report.get("missing_mandatory") or report.get("unverified_mandatory")
+    if result.get("error"):
+        flash(result["error"], "danger")
+        return redirect(url_for("index"))
+
+    if result.get("rejected"):
+        flash(f"Please retake the photo: {', '.join(result['reasons'])}", "warning")
+        return redirect(url_for("index"))
+
+    return redirect(url_for("view_report", scan_id=result["scan_id"]))
+
+
+@app.route("/batch", methods=["GET", "POST"])
+def batch():
+    if request.method == "GET":
+        return render_template(
+            "batch.html",
+            model_ready=YOLO_MODEL_PATH.exists(),
+            categories=list(CATEGORY_RULES.keys()),
         )
-    else:
-        needs_fallback = True
 
-    if needs_fallback:
-        full_text = ocr.extract_full_image(img_bgr)
-        print("[OCR] Full image text:", repr(full_text[:1500]))
-        declarations_text["FULL_IMAGE"] = full_text
-        report = compliance_engine.evaluate(enhanced_detections, declarations_text, category=category)
-        fallback_used = True
+    files = request.files.getlist("files")
+    valid_files = [f for f in files if f and f.filename and is_allowed_file(f.filename)]
+    if not valid_files:
+        flash(f"Please select at least one valid image ({', '.join(ALLOWED_EXTENSIONS)}).", "warning")
+        return redirect(url_for("batch"))
 
-    # 4. Generate annotated image with bounding boxes
-    annotated_img = draw_detections(img_bgr, enhanced_detections)
-    annotated_filename = f"annotated_{unique_name}"
-    annotated_path = UPLOADS_DIR / annotated_filename
-    save_image(annotated_img, annotated_path)
+    det = get_detector()
+    if not det.is_model_ready():
+        flash(
+            "Trained YOLO model weights ('models/best.pt') were not found. "
+            "Please train the model first by running: python scripts/train_yolo.py",
+            "warning",
+        )
+        return redirect(url_for("batch"))
 
-    # 5. Save audit record to SQLite database
-    yolo_conf_map = {item["class_name"]: item.get("confidence", 0.0) for item in enhanced_detections}
-    yolo_bbox_map = {item["class_name"]: item.get("bbox", []) for item in enhanced_detections}
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    saved_items = []
+    for f in valid_files:
+        filename = secure_filename(f.filename)
+        unique_name = f"{Path(filename).stem}_{os.urandom(4).hex()}{Path(filename).suffix}"
+        upload_path = UPLOADS_DIR / unique_name
+        f.save(str(upload_path))
+        saved_items.append((upload_path, filename))
 
-    saved_declarations = []
-    for d in report.get("declarations", []):
-        if d.get("is_valid") is True or d.get("is_detected"):
-            c_name = d["class_name"]
-            is_text = bool(d.get("found_in_text"))
-            matched_text = d.get("matched_text", "")
-            saved_declarations.append({
-                "class_name": c_name,
-                "confidence": yolo_conf_map.get(c_name, 1.0 if d.get("is_valid") is True else 0.0),
-                "bbox": yolo_bbox_map.get(c_name, []),
-                "extracted_text": d.get("extracted_text") or d.get("remarks", ""),
-                "is_valid": d.get("is_valid", True),
-                "found_in_text": is_text,
-                "notes": (
-                    f"found_in_text:{matched_text}"
-                    if is_text and matched_text
-                    else ("found_in_text" if is_text else "yolo")
-                ),
-            })
+    category = (request.form.get("category") or "").strip() or None
+    job_id = uuid.uuid4().hex[:12]
 
-    scan_id = save_scan(
-        filename=filename,
-        image_path=str(upload_path),
-        annotated_image_path=str(annotated_path),
-        status=report["status"],
-        compliance_score=report["compliance_score"],
-        missing_mandatory=report["missing_mandatory"],
-        declarations=saved_declarations,
-        category=category,
-        inconsistencies=report.get("inconsistencies", []),
+    with _batch_lock:
+        BATCH_JOBS[job_id] = {
+            "total": len(saved_items),
+            "done": 0,
+            "results": [],
+        }
+
+    thread = threading.Thread(
+        target=_run_batch_job,
+        args=(job_id, saved_items, category),
+        daemon=True,
     )
+    thread.start()
 
-    scan_elapsed = time.perf_counter() - scan_start
-    print(f"Scan time: {scan_elapsed:.2f} s (fallback used: {'yes' if fallback_used else 'no'})")
+    return redirect(url_for("batch_status_page", job_id=job_id))
 
-    return redirect(url_for("view_report", scan_id=scan_id))
+
+@app.route("/batch/<job_id>")
+def batch_status_page(job_id: str):
+    with _batch_lock:
+        job = BATCH_JOBS.get(job_id)
+    if job is None:
+        flash("Batch job not found.", "warning")
+        return redirect(url_for("batch"))
+    return render_template("batch_status.html", job_id=job_id, total=job["total"])
+
+
+@app.route("/batch/<job_id>/status")
+def batch_status_api(job_id: str):
+    with _batch_lock:
+        job = BATCH_JOBS.get(job_id)
+        if job is None:
+            return jsonify({"error": "Job not found"}), 404
+        sorted_results = sorted(job["results"], key=_risk_sort_key)
+        payload = {
+            "total": job["total"],
+            "done": job["done"],
+            "results": sorted_results,
+        }
+    return jsonify(payload)
 
 
 @app.route("/report/<int:scan_id>")

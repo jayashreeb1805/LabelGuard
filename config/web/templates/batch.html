@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="row justify-content-center">
+        <div class="col-lg-8">
+            <div class="card shadow-sm">
+                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                    <h5 class="card-title mb-0 fw-bold">
+                        <i class="bi bi-collection text-primary me-2"></i>Batch Compliance Audit
+                    </h5>
+                    {% if model_ready %}
+                        <span class="badge bg-success-subtle text-success border border-success-subtle">YOLOv8 Model Ready</span>
+                    {% else %}
+                        <span class="badge bg-warning-subtle text-dark border border-warning-subtle">Model Weights Pending</span>
+                    {% endif %}
+                </div>
+                <div class="card-body">
+                    <form action="{{ url_for('batch') }}" method="POST" enctype="multipart/form-data">
+                        <div class="p-5 text-center border border-2 border-dashed rounded-3 bg-light mb-3" id="dropZone">
+                            <i class="bi bi-images text-muted display-4"></i>
+                            <h6 class="mt-3 fw-bold">Choose multiple packaging images or drag &amp; drop here</h6>
+                            <p class="text-muted small">Supports JPG, JPEG, PNG, WEBP</p>
+                            <input type="file" name="files" id="fileInput" class="form-control d-none" accept="image/*" multiple required>
+                            <button type="button" class="btn btn-outline-primary px-4" onclick="document.getElementById('fileInput').click()">
+                                <i class="bi bi-folder2-open me-1"></i> Browse Files
+                            </button>
+                            <div id="fileInfo" class="mt-3 text-success fw-bold d-none"></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="categorySelect" class="form-label fw-semibold">Product Category</label>
+                            <select name="category" id="categorySelect" class="form-select">
+                                <option value="">Default (General Rules)</option>
+                                {% for cat in categories %}
+                                    <option value="{{ cat }}">{{ cat }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+
+                        <div class="d-grid">
+                            <button type="submit" class="btn btn-primary btn-lg" id="submitBtn" {% if not model_ready %}disabled{% endif %}>
+                                <i class="bi bi-play-circle me-2"></i>Start Batch Audit
+                            </button>
+                            {% if not model_ready %}
+                                <small class="text-muted text-center mt-2">
+                                    <i class="bi bi-info-circle me-1"></i>Batch audit will activate once <code>models/best.pt</code> is generated.
+                                </small>
+                            {% endif %}
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const fileInput = document.getElementById('fileInput');
+    const fileInfo = document.getElementById('fileInfo');
+    const dropZone = document.getElementById('dropZone');
+
+    function showSelectedFiles(files) {
+        if (files && files.length > 0) {
+            fileInfo.textContent = `Selected ${files.length} file(s)`;
+            fileInfo.classList.remove('d-none');
+        }
+    }
+
+    fileInput.addEventListener('change', function() {
+        showSelectedFiles(this.files);
+    });
+
+    ['dragenter', 'dragover'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => {
+            e.preventDefault();
+            dropZone.classList.add('border-primary', 'bg-white');
+        }, false);
+    });
+
+    ['dragleave', 'drop'].forEach(eventName => {
+        dropZone.addEventListener(eventName, (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('border-primary', 'bg-white');
+        }, false);
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+        const files = e.dataTransfer.files;
+        if (files.length > 0) {
+            fileInput.files = files;
+            showSelectedFiles(files);
+        }
+    });
+
+    const form = document.querySelector('form');
+    const submitBtn = document.getElementById('submitBtn');
+    if (form && submitBtn) {
+        form.addEventListener('submit', function() {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Uploading...';
+        });
+    }
+</script>
+{% endblock %}
