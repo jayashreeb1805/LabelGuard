@@ -37,7 +37,7 @@
                                 <td>
                                     <div class="d-flex align-items-center gap-2">
                                         <div class="progress flex-grow-1" style="height: 6px; width: 60px;">
-                                            <div class="progress-bar {% if scan.compliance_score >= 90 %}bg-success{% elif scan.compliance_score >= 50 %}bg-warning{% else %}bg-danger{% endif %}"
+                                            <div class="progress-bar {% if scan.status == 'COMPLIANT' %}bg-success{% elif scan.status in ('UNSURE', 'PARTIAL') %}bg-warning{% else %}bg-danger{% endif %}"
                                                  style="width: {{ scan.compliance_score }}%"></div>
                                         </div>
                                         <span class="small fw-bold">Declarations present: {{ scan.mandatory_present }}/{{ scan.mandatory_total }} ({{ scan.compliance_score }}%){% if scan.inconsistencies %} · {{ scan.inconsistencies | length }} consistency warning(s){% endif %}</span>
@@ -57,6 +57,10 @@
                                 <td>
                                     {% if scan.missing_mandatory %}
                                         <small class="text-danger">Missing: {{ scan.missing_mandatory | join(', ') }}</small>
+                                    {% elif scan.inconsistencies %}
+                                        {% set first_w = scan.inconsistencies[0] %}
+                                        {% set short_w = (first_w.rule or first_w.message) if first_w is mapping else (first_w | string) %}
+                                        <small class="text-warning-emphasis">Check: {{ short_w | truncate(45, True, '...') }}{% if scan.inconsistencies | length > 1 %} (+{{ (scan.inconsistencies | length) - 1 }} more){% endif %}</small>
                                     {% else %}
                                         <small class="text-success"><i class="bi bi-check-lg"></i> None</small>
                                     {% endif %}

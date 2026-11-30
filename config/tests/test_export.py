@@ -29,6 +29,8 @@ def test_bom_and_header_row():
     assert csv_text.encode("utf-8").startswith(b"\xef\xbb\xbf")
     rows = _parse_csv(csv_text)
     assert rows == [CSV_COLUMNS]
+    assert "presence_score" in CSV_COLUMNS
+    assert "score" not in CSV_COLUMNS
 
 
 def test_row_with_missing_item_and_warnings():

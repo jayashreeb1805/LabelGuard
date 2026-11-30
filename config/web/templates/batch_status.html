@@ -91,6 +91,13 @@
         return `<span class="badge bg-danger">${escapeHtml(row.status)}</span>`;
     }
 
+    function formatShortWarning(item) {
+        const text = (item && typeof item === 'object')
+            ? String(item.rule || item.message || '')
+            : String(item == null ? '' : item);
+        return text.length > 45 ? `${text.slice(0, 42)}...` : text;
+    }
+
     function renderRows(results) {
         if (!results || results.length === 0) {
             return;
@@ -99,12 +106,19 @@
             const declText = row.rejected
                 ? '<span class="text-muted">—</span>'
                 : `${row.mandatory_present}/${row.mandatory_total} (${row.score}%)`;
-            const missingText = row.rejected
-                ? '<span class="text-muted">—</span>'
-                : (row.missing_items && row.missing_items.length > 0
-                    ? `<small class="text-danger">${escapeHtml(row.missing_items.join(', '))}</small>`
-                    : '<small class="text-success">None</small>');
             const warnings = row.inconsistencies || [];
+            let missingText;
+            if (row.rejected) {
+                missingText = '<span class="text-muted">—</span>';
+            } else if (row.missing_items && row.missing_items.length > 0) {
+                missingText = `<small class="text-danger">${escapeHtml(row.missing_items.join(', '))}</small>`;
+            } else if (warnings.length > 0) {
+                const shortW = formatShortWarning(warnings[0]);
+                const moreSuffix = warnings.length > 1 ? ` (+${warnings.length - 1} more)` : '';
+                missingText = `<small class="text-warning-emphasis">Check: ${escapeHtml(shortW)}${moreSuffix}</small>`;
+            } else {
+                missingText = '<small class="text-success">None</small>';
+            }
             const warningText = row.rejected
                 ? '<span class="text-muted">—</span>'
                 : (warnings.length > 0

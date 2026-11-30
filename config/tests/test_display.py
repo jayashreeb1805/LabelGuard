@@ -107,11 +107,100 @@ def test_old_style_row_without_snippet_renders():
     assert "Manufacturing/packing date found in the label text." in html
 
 
+def test_history_unsure_progress_and_missing_warning():
+    fake_scans = [
+        {
+            "id": 10,
+            "filename": "unsure_one.png",
+            "created_at": "2026-11-30 00:00:00",
+            "category": None,
+            "status": "UNSURE",
+            "compliance_score": 100.0,
+            "missing_mandatory": [],
+            "inconsistencies": [
+                {"rule": "UNIT_SALE_PRICE_MISMATCH", "message": "Unit sale price mismatch."}
+            ],
+        },
+        {
+            "id": 11,
+            "filename": "unsure_two.png",
+            "created_at": "2026-11-30 00:01:00",
+            "category": None,
+            "status": "UNSURE",
+            "compliance_score": 100.0,
+            "missing_mandatory": [],
+            "inconsistencies": [
+                {"rule": "DATE_ORDER", "message": "EXP before MFG."},
+                {"rule": "LEGAL_QUANTITY_UNIT", "message": "Invalid unit."},
+            ],
+        },
+        {
+            "id": 12,
+            "filename": "compliant.png",
+            "created_at": "2026-11-30 00:02:00",
+            "category": None,
+            "status": "COMPLIANT",
+            "compliance_score": 100.0,
+            "missing_mandatory": [],
+            "inconsistencies": [],
+        },
+        {
+            "id": 13,
+            "filename": "non_compliant.png",
+            "created_at": "2026-11-30 00:03:00",
+            "category": None,
+            "status": "NON_COMPLIANT",
+            "compliance_score": 90.0,
+            "missing_mandatory": ["MRP_BLOCK"],
+            "inconsistencies": [],
+        },
+    ]
+
+    client = web_app.app.test_client()
+    with patch.object(web_app, "get_all_scans", return_value=fake_scans):
+        resp = client.get("/history")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+
+    # Progress bars coloured by status, not percentage
+    assert html.count("progress-bar bg-warning") == 2
+    assert html.count("progress-bar bg-success") == 1
+    assert html.count("progress-bar bg-danger") == 1
+
+    # Missing column shows Check: <short warning> (+N more) when no missing items
+    assert "Check: UNIT_SALE_PRICE_MISMATCH" in html
+    assert "Check: DATE_ORDER (+1 more)" in html
+    assert "Missing: MRP_BLOCK" in html
+
+
+def test_batch_status_missing_warning_logic():
+    job_id = "dispjob1"
+    with web_app._batch_lock:
+        web_app.BATCH_JOBS[job_id] = {
+            "total": 1,
+            "done": 1,
+            "category": None,
+            "results": [],
+        }
+    try:
+        client = web_app.app.test_client()
+        resp = client.get(f"/batch/{job_id}")
+        assert resp.status_code == 200
+        html = resp.get_data(as_text=True)
+        assert "formatShortWarning" in html
+        assert "Check: ${escapeHtml(shortW)}${moreSuffix}" in html
+    finally:
+        with web_app._batch_lock:
+            web_app.BATCH_JOBS.pop(job_id, None)
+
+
 if __name__ == "__main__":
     tests = [
         test_mfg_date_snippet_returned,
         test_na_confidence_for_text_found_row,
         test_old_style_row_without_snippet_renders,
+        test_history_unsure_progress_and_missing_warning,
+        test_batch_status_missing_warning_logic,
     ]
     for fn in tests:
         fn()

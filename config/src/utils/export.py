@@ -12,7 +12,7 @@ CSV_COLUMNS = [
     "scan_id",
     "filename",
     "status",
-    "score",
+    "presence_score",
     "declarations_present",
     "missing_items",
     "warnings",
@@ -72,7 +72,11 @@ def rows_to_csv(rows: Iterable[Mapping[str, Any]]) -> str:
 
     for row in rows:
         scan_id = row.get("scan_id") if "scan_id" in row else row.get("id")
-        score = row.get("score") if "score" in row else row.get("compliance_score", "")
+        score = (
+            row.get("presence_score")
+            if "presence_score" in row
+            else (row.get("score") if "score" in row else row.get("compliance_score", ""))
+        )
         missing = row.get("missing_items") if "missing_items" in row else row.get("missing_mandatory")
         warnings = row.get("warnings") if "warnings" in row else row.get("inconsistencies")
         scanned_at = row.get("scanned_at") if "scanned_at" in row else row.get("created_at", "")
