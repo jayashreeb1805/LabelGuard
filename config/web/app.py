@@ -11,7 +11,7 @@ import time
 import uuid
 from pathlib import Path
 from werkzeug.utils import secure_filename
-from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_from_directory
+from flask import Flask, Response, render_template, request, redirect, url_for, flash, jsonify, send_from_directory
 
 # Add project root to sys.path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -36,6 +36,7 @@ from src.core.detector import PackageDeclarationDetector
 from src.core.ocr_engine import OCREngine
 from src.core.compliance_engine import ComplianceEngine
 from src.utils.image_utils import load_image, save_image, crop_bbox, draw_detections, check_image_quality
+from src.utils.export import rows_to_csv
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
 app.secret_key = os.urandom(24)
@@ -378,6 +379,7 @@ def batch():
         BATCH_JOBS[job_id] = {
             "total": len(saved_items),
             "done": 0,
+            "category": category,
             "results": [],
         }
 
@@ -416,6 +418,51 @@ def batch_status_api(job_id: str):
     return jsonify(payload)
 
 
+def _csv_download_response(csv_text: str, filename: str) -> Response:
+    return Response(
+        csv_text,
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.route("/batch/<job_id>/export.csv")
+def batch_export_csv(job_id: str):
+    with _batch_lock:
+        job = BATCH_JOBS.get(job_id)
+        if job is None:
+            return jsonify({"error": "Job not found"}), 404
+        sorted_results = sorted(job["results"], key=_risk_sort_key)
+        job_category = job.get("category") or ""
+
+    export_rows = []
+    for res in sorted_results:
+        is_rejected = bool(res.get("rejected"))
+        if is_rejected:
+            decl_present = ""
+            warnings = res.get("reasons", [])
+            status = "REJECTED"
+        else:
+            decl_present = f"{res.get('mandatory_present', 0)}/{res.get('mandatory_total', 0)}"
+            warnings = res.get("inconsistencies", [])
+            status = res.get("status", "")
+
+        export_rows.append({
+            "scan_id": res.get("scan_id"),
+            "filename": res.get("filename", ""),
+            "status": status,
+            "score": res.get("score", ""),
+            "declarations_present": decl_present,
+            "missing_items": res.get("missing_items", []),
+            "warnings": warnings,
+            "scan_time": res.get("scan_time", ""),
+            "category": res.get("category") or job_category,
+            "scanned_at": res.get("scanned_at", ""),
+        })
+
+    return _csv_download_response(rows_to_csv(export_rows), f"labelguard_batch_{job_id}.csv")
+
+
 @app.route("/report/<int:scan_id>")
 def view_report(scan_id: int):
     details = get_scan_details(scan_id)
@@ -450,6 +497,27 @@ def history():
     for scan in scans:
         _attach_declaration_counts(scan)
     return render_template("history.html", scans=scans)
+
+
+@app.route("/history/export.csv")
+def history_export_csv():
+    scans = get_all_scans(limit=None)
+    export_rows = []
+    for scan in scans:
+        _attach_declaration_counts(scan)
+        export_rows.append({
+            "scan_id": scan.get("id"),
+            "filename": scan.get("filename", ""),
+            "status": scan.get("status", ""),
+            "score": scan.get("compliance_score", ""),
+            "declarations_present": f"{scan['mandatory_present']}/{scan['mandatory_total']}",
+            "missing_items": scan.get("missing_mandatory", []),
+            "warnings": scan.get("inconsistencies", []),
+            "scan_time": "",
+            "category": scan.get("category") or "",
+            "scanned_at": scan.get("created_at", ""),
+        })
+    return _csv_download_response(rows_to_csv(export_rows), "labelguard_history.csv")
 
 
 @app.route("/uploads/<filename>")

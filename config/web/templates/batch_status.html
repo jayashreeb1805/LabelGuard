@@ -22,9 +22,18 @@
     <div class="card shadow-sm">
         <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
             <h5 class="card-title mb-0 fw-bold">Results (Sorted by Risk)</h5>
-            <a href="{{ url_for('batch') }}" class="btn btn-sm btn-outline-primary">
-                <i class="bi bi-plus-lg me-1"></i>New Batch
-            </a>
+            <div class="d-flex gap-2">
+                <a href="{{ url_for('batch_export_csv', job_id=job_id) }}"
+                   id="downloadCsvBtn"
+                   class="btn btn-sm btn-outline-success disabled"
+                   aria-disabled="true"
+                   tabindex="-1">
+                    <i class="bi bi-download me-1"></i>Download CSV
+                </a>
+                <a href="{{ url_for('batch') }}" class="btn btn-sm btn-outline-primary">
+                    <i class="bi bi-plus-lg me-1"></i>New Batch
+                </a>
+            </div>
         </div>
         <div class="card-body p-0">
             <div class="table-responsive">
@@ -60,6 +69,7 @@
     const progressBar = document.getElementById('progressBar');
     const progressText = document.getElementById('progressText');
     const resultsBody = document.getElementById('resultsBody');
+    const downloadCsvBtn = document.getElementById('downloadCsvBtn');
 
     function escapeHtml(text) {
         const div = document.createElement('div');
@@ -139,11 +149,18 @@
 
             renderRows(data.results);
 
-            if (done >= total && pollTimer !== null) {
-                clearInterval(pollTimer);
-                pollTimer = null;
+            if (done >= total) {
+                if (pollTimer !== null) {
+                    clearInterval(pollTimer);
+                    pollTimer = null;
+                }
                 progressBar.classList.remove('progress-bar-animated', 'progress-bar-striped');
                 progressBar.classList.add('bg-success');
+                if (downloadCsvBtn) {
+                    downloadCsvBtn.classList.remove('disabled');
+                    downloadCsvBtn.removeAttribute('aria-disabled');
+                    downloadCsvBtn.removeAttribute('tabindex');
+                }
             }
         } catch (err) {
             console.error('Batch poll error:', err);

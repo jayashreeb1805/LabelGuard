@@ -7,7 +7,12 @@
             <h4 class="card-title mb-0 fw-bold">
                 <i class="bi bi-clock-history text-primary me-2"></i>Audit History Records
             </h4>
-            <span class="badge bg-secondary">{{ scans | length }} Scans Recorded</span>
+            <div class="d-flex align-items-center gap-2">
+                <span class="badge bg-secondary">{{ scans | length }} Scans Recorded</span>
+                <a href="{{ url_for('history_export_csv') }}" class="btn btn-sm btn-outline-success">
+                    <i class="bi bi-download me-1"></i>Download CSV
+                </a>
+            </div>
         </div>
         <div class="card-body p-0">
             <div class="table-responsive">

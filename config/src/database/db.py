@@ -130,19 +130,19 @@ def save_scan(
     return scan_id
 
 
-def get_all_scans(limit: int = 50) -> List[Dict[str, Any]]:
+def get_all_scans(limit: Optional[int] = 50) -> List[Dict[str, Any]]:
     """Retrieves the most recent scans for the history dashboard."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute(
-        """
+    query = """
         SELECT id, filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category, inconsistencies, created_at
         FROM scans
-        ORDER BY created_at DESC
-        LIMIT ?
-        """,
-        (limit,),
-    )
+        ORDER BY created_at DESC, id DESC
+    """
+    if limit is not None:
+        cursor.execute(query + " LIMIT ?", (limit,))
+    else:
+        cursor.execute(query)
     rows = cursor.fetchall()
     conn.close()
 
