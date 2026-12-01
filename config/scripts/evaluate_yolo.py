@@ -5,6 +5,7 @@ Usage:
     python scripts/evaluate_yolo.py
 """
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -16,7 +17,11 @@ if str(PROJECT_ROOT) not in sys.path:
 from config.config import MODELS_DIR, YOLO_MODEL_PATH
 
 
-def evaluate_model(weights_path: Path = YOLO_MODEL_PATH, data_cfg: str = "data_corrected.yaml"):
+def evaluate_model(
+    weights_path: Path = YOLO_MODEL_PATH,
+    data_cfg: str = "data_corrected.yaml",
+    imgsz: int = 512,
+):
     print("=" * 60)
     print("  LABELGUARD AI - MODEL EVALUATION ON TEST SET")
     print("=" * 60)
@@ -36,6 +41,7 @@ def evaluate_model(weights_path: Path = YOLO_MODEL_PATH, data_cfg: str = "data_c
     metrics = model.val(
         data=str(PROJECT_ROOT / data_cfg),
         split="test",
+        imgsz=imgsz,
         project=str(PROJECT_ROOT / "runs" / "val"),
         name="test_evaluation",
         exist_ok=True,
@@ -48,6 +54,29 @@ def evaluate_model(weights_path: Path = YOLO_MODEL_PATH, data_cfg: str = "data_c
     print(f"    - Mean Recall   : {metrics.box.mr:.4f}")
 
 
+def main():
+    parser = argparse.ArgumentParser(description="Evaluate a trained YOLOv8 model on the test set.")
+    parser.add_argument(
+        "--weights",
+        type=Path,
+        default=YOLO_MODEL_PATH,
+        help="Path to model weights (default: models/best.pt)",
+    )
+    parser.add_argument(
+        "--imgsz",
+        type=int,
+        default=512,
+        help="Evaluation image size (default: 512)",
+    )
+    args = parser.parse_args()
+
+    weights_path = args.weights
+    if not weights_path.is_absolute() and not weights_path.exists():
+        weights_path = PROJECT_ROOT / weights_path
+
+    evaluate_model(weights_path=weights_path, imgsz=args.imgsz)
+
+
 if __name__ == "__main__":
-    evaluate_model()
+    main()
 

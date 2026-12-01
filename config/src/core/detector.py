@@ -12,6 +12,7 @@ from config.config import (
     CLASS_NAMES,
     CONFIDENCE_THRESHOLD,
     IOU_THRESHOLD,
+    YOLO_IMGSZ,
     YOLO_MODEL_PATH,
 )
 
@@ -50,6 +51,7 @@ class PackageDeclarationDetector:
         image: Union[str, Path, np.ndarray],
         conf_threshold: float = CONFIDENCE_THRESHOLD,
         iou_threshold: float = IOU_THRESHOLD,
+        imgsz: int = YOLO_IMGSZ,
     ) -> List[Dict[str, Any]]:
         """
         Runs object detection on the provided image.
@@ -66,6 +68,7 @@ class PackageDeclarationDetector:
             source=image,
             conf=conf_threshold,
             iou=iou_threshold,
+            imgsz=imgsz,
             verbose=False,
         )
 
