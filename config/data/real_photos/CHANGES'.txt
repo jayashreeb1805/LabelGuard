@@ -1,0 +1,15 @@
+This is a usable result, and the direction supports your claim. The absolute numbers are modest, so the wording matters. I haven't seen your photos or answer key, so I'm reading only what the table says.
+
+What the numbers say (6 required classes, 92 declarations in your key)
+Mode	TP	FP	FN	Precision	Recall	F1
+YOLO only	15	3	77	0.83	0.16	0.27
+OCR fallback only	36	1	56	0.97	0.39	0.56
+Hybrid	46	5	46	0.90	0.50	0.64
+The hybrid is best. It finds 46 of 92 required declarations, against 15 for YOLO alone and 36 for the text search alone. That supports "the combination beats either part alone".
+The text fallback does most of the work. Fallback-only beats YOLO-only by a wide margin. The detector adds 10 more declarations on top (36 to 46). So your honest claim is "the detector adds complementary coverage", not "the detector is the core".
+Precision is high (0.90 for the hybrid). When the system says something is present, it is usually right. It misses more than it invents.
+A lot is lost between detection and reading. The detector boxed 34 of the 92 required declarations (recall 0.37), but only 15 of those ended up verified in YOLO-only mode. So more than half of the boxes it drew failed at the text step. That is your clearest finding about where the pipeline loses accuracy.
+What you cannot claim
+The status results are not accuracy. All three modes gave NON_COMPLIANT for all 23 photos, so the 82.6% match is exactly what a script that always says NON_COMPLIANT would score (19 of your 23 labels are non-compliant). Don't present it as accuracy. Say plainly that the system never confirmed any of the 4 truly compliant labels. That needs all six declarations found, and recall is only 50%.
+"Efficient" or "fast." The hybrid took about 41 seconds per image on your CPU (the single-mode times add up to roughly that, so the script is probably timing each route separately). A batch of 100 photos would take over an hour. Report the number, don't dress it up.
+Anything statistically strong. 23 photos is small, and the gap between 46 and 36 is 10 declarations. Report the raw counts alongside the percentages, as in the table.

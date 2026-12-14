@@ -54,6 +54,21 @@ def load_ground_truth(label_path: Path, id_to_name: Dict[int, str]) -> Set[str]:
     return gt
 
 
+def load_ground_truth_csv(csv_path: Path) -> Dict[str, Set[str]]:
+    truth: Dict[str, Set[str]] = {}
+    with open(csv_path, "r", newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        for row in reader:
+            image_name = (row.get("image") or "").strip()
+            if not image_name:
+                continue
+            raw_classes = row.get("classes") or ""
+            truth[image_name] = {
+                cls.strip() for cls in raw_classes.split(";") if cls.strip()
+            }
+    return truth
+
+
 def evaluate_yolo_only(
     compliance_engine: ComplianceEngine,
     enhanced_detections: List[dict],
@@ -131,7 +146,12 @@ def prf1(tp: int, fp: int, fn: int) -> Tuple[float, float, float]:
     return precision, recall, f1
 
 
-def run_ablation(limit: int | None = None) -> None:
+def run_ablation(
+    limit: int | None = None,
+    images_dir: Path | None = None,
+    truth_csv: Path | None = None,
+    out_dir: Path | None = None,
+) -> None:
     yaml_path = PROJECT_ROOT / "data_detection.yaml"
     id_to_name = load_class_mapping(yaml_path)
     all_classes = set(id_to_name.values())
@@ -141,8 +161,10 @@ def run_ablation(limit: int | None = None) -> None:
         if rule.get("mandatory", False) and cls_name != "COUNTRY_OF_ORIGIN"
     }
 
-    images_dir = PROJECT_ROOT / "data" / "detection_dataset" / "test" / "images"
-    labels_dir = PROJECT_ROOT / "data" / "detection_dataset" / "test" / "labels"
+    images_dir = images_dir if images_dir is not None else (PROJECT_ROOT / "data" / "detection_dataset" / "test" / "images")
+    labels_dir = images_dir.parent / "labels"
+    truth_map = load_ground_truth_csv(truth_csv) if truth_csv is not None else None
+    out_dir = out_dir if out_dir is not None else (PROJECT_ROOT / "runs" / "ablation")
 
     image_paths = sorted(
         p for p in images_dir.iterdir()
@@ -171,6 +193,7 @@ def run_ablation(limit: int | None = None) -> None:
         for mode in MODES
     }
     gt_status_counts = {"COMPLIANT": 0, "NON_COMPLIANT": 0}
+    det_agg = {"tp_9": 0, "fn_9": 0, "tp_6": 0, "fn_6": 0}
 
     for idx, img_path in enumerate(image_paths, start=1):
         print(f"[{idx}/{len(image_paths)}] Processing {img_path.name}...")
@@ -178,14 +201,24 @@ def run_ablation(limit: int | None = None) -> None:
         if img_bgr is None:
             raise RuntimeError(f"Could not load image: {img_path}")
 
-        label_path = labels_dir / f"{img_path.stem}.txt"
-        gt_classes = load_ground_truth(label_path, id_to_name)
+        if truth_map is not None:
+            gt_classes = truth_map.get(img_path.name, set())
+        else:
+            label_path = labels_dir / f"{img_path.stem}.txt"
+            gt_classes = load_ground_truth(label_path, id_to_name)
         gt_status = "COMPLIANT" if required_classes.issubset(gt_classes) else "NON_COMPLIANT"
         gt_status_counts[gt_status] += 1
 
         # 1. Run YOLO + cropped-region OCR ONCE (quality gate bypassed)
         t0 = time.perf_counter()
         detections = detector.detect(img_bgr)
+        yolo_boxed = {d["class_name"] for d in detections if d.get("class_name")}
+        det_tp9, _, det_fn9 = compute_counts(yolo_boxed, gt_classes, all_classes)
+        det_tp6, _, det_fn6 = compute_counts(yolo_boxed, gt_classes, required_classes)
+        det_agg["tp_9"] += det_tp9
+        det_agg["fn_9"] += det_fn9
+        det_agg["tp_6"] += det_tp6
+        det_agg["fn_6"] += det_fn6
         yolo_declarations_text: Dict[str, str] = {}
         enhanced_detections: List[dict] = []
 
@@ -272,7 +305,6 @@ def run_ablation(limit: int | None = None) -> None:
 
         per_image_rows.append(row)
 
-    out_dir = PROJECT_ROOT / "runs" / "ablation"
     out_dir.mkdir(parents=True, exist_ok=True)
     csv_path = out_dir / "ablation_per_image.csv"
     md_path = out_dir / "ablation_summary.md"
@@ -305,7 +337,10 @@ def run_ablation(limit: int | None = None) -> None:
             f"{p:.4f} | {r:.4f} | {f1:.4f} | {mean_t:.3f} |"
         )
 
+    _, det_r9, _ = prf1(det_agg["tp_9"], 0, det_agg["fn_9"])
     lines.extend([
+        "",
+        f"- **Detector-only class recall**: {det_r9:.4f} (TP={det_agg['tp_9']}, FN={det_agg['fn_9']})",
         "",
         "## 6 Required Classes",
         "",
@@ -321,7 +356,10 @@ def run_ablation(limit: int | None = None) -> None:
             f"{p:.4f} | {r:.4f} | {f1:.4f} |"
         )
 
+    _, det_r6, _ = prf1(det_agg["tp_6"], 0, det_agg["fn_6"])
     lines.extend([
+        "",
+        f"- **Detector-only class recall**: {det_r6:.4f} (TP={det_agg['tp_6']}, FN={det_agg['fn_6']})",
         "",
         "## Compliance Status Comparison (vs Ground Truth)",
         "",
@@ -355,8 +393,31 @@ def main() -> None:
         default=None,
         help="Limit evaluation to the first N test images.",
     )
+    parser.add_argument(
+        "--images-dir",
+        type=Path,
+        default=None,
+        help="Directory containing evaluation images.",
+    )
+    parser.add_argument(
+        "--truth-csv",
+        type=Path,
+        default=None,
+        help="CSV file with columns 'image' and 'classes' (semicolon-separated).",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=PROJECT_ROOT / "runs" / "ablation",
+        help="Output directory for ablation results (default: runs/ablation).",
+    )
     args = parser.parse_args()
-    run_ablation(limit=args.limit)
+    run_ablation(
+        limit=args.limit,
+        images_dir=args.images_dir,
+        truth_csv=args.truth_csv,
+        out_dir=args.out_dir,
+    )
 
 
 if __name__ == "__main__":
