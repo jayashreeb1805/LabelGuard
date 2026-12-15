@@ -190,7 +190,11 @@ pip install -r requirements.txt
 ### Step 3: Train the YOLOv8 Detector
 Train the packaging declaration detector:
 ```bash
-python scripts/train_yolo.py --epochs 50 --batch 8 --model yolov8n.pt
+# First run (baseline)
+python scripts/train_yolo.py --epochs 30 --batch 4 --imgsz 640 --model yolov8n.pt
+
+# Final run
+python scripts/train_yolo.py --epochs 100 --batch 16 --imgsz 512 --model yolov8n.pt
 ```
 *This downloads the base YOLOv8 nano model, fine-tunes it on the 9 legal metrology classes, and saves the best model to `models/best.pt`.*
 
@@ -207,8 +211,25 @@ python web/app.py
 ```
 Open your browser and navigate to:
 ```
-http://127.0.0.1:5000
+http://127.0.0.1:5001
 ```
 - Upload any packaged product image (food, medicine, electronics, FMCG).
 - LabelGuard AI detects declaration blocks, extracts text, assesses Legal Metrology compliance, and records the audit in SQLite!
+
+---
+
+## 🐳 7. Run with Docker
+
+Build and start the containerized Flask + Gunicorn service from the repository root:
+```bash
+docker compose up --build
+```
+Once healthy, open your browser and navigate to:
+```
+http://localhost:5001
+```
+To stop the container (while preserving SQLite data, logs, and uploads in named volumes):
+```bash
+docker compose down
+```
 
