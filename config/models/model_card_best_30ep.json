@@ -1,0 +1,15 @@
+{
+  "name": "best_30ep",
+  "weights_sha256": "b1b6e93fe505f1f523f5906a0f26beee7c650bc00f6ecb5ce7c0f4360d95125e",
+  "base_model": "yolov8n.pt",
+  "epochs": 30,
+  "batch": 4,
+  "imgsz": 640,
+  "dataset": "Roboflow Legal Metrology OCR v3, 161/46/23 images",
+  "test_map50": 0.172,
+  "test_map50_95": 0.072,
+  "precision": 0.283,
+  "recall": 0.196,
+  "trained_on": "CPU",
+  "date": "2026-11-15"
+}

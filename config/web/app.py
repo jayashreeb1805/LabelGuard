@@ -4,6 +4,8 @@ Provides interactive web dashboard, packaging image upload, automated compliance
 and SQLite history logging.
 """
 
+import json
+import logging
 import os
 import sys
 import threading
@@ -27,23 +29,73 @@ from config.config import (
     FLASK_DEBUG,
     FLASK_HOST,
     FLASK_PORT,
+    LOGS_DIR,
     MANDATORY_DECLARATIONS,
     SKIP_FALLBACK_WHEN_VERIFIED,
     UPLOADS_DIR,
     YOLO_MODEL_PATH,
 )
-from src.database.db import init_db, save_scan, get_all_scans, get_scan_details
+from src.database.db import init_db, save_scan, get_all_scans, get_scan_details, get_db_connection
 from src.core.detector import PackageDeclarationDetector
 from src.core.ocr_engine import OCREngine
 from src.core.compliance_engine import ComplianceEngine
 from src.utils.image_utils import load_image, save_image, crop_bbox, draw_detections, check_image_quality
 from src.utils.export import rows_to_csv
+from src.utils.model_info import get_model_version
 
 app = Flask(__name__, template_folder="templates", static_folder="static")
-app.secret_key = os.urandom(24)
+app.secret_key = os.environ.get("FLASK_SECRET_KEY") or os.urandom(24)
 
-# Initialize database on startup
+# Ensure runtime directories and database exist on startup
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+LOGS_DIR.mkdir(parents=True, exist_ok=True)
 init_db()
+
+
+def _get_scan_logger() -> logging.Logger:
+    """Return the structured JSONL logger bound to LOGS_DIR / 'scans.jsonl'."""
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = (LOGS_DIR / "scans.jsonl").resolve()
+    logger = logging.getLogger("labelguard.scans")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+    if logger.handlers:
+        current = getattr(logger.handlers[0], "baseFilename", None)
+        if current == str(log_path):
+            return logger
+        for handler in list(logger.handlers):
+            handler.close()
+            logger.removeHandler(handler)
+
+    handler = logging.FileHandler(log_path, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(handler)
+    return logger
+
+
+def _log_scan_event(
+    *,
+    filename: str,
+    model_version: str,
+    status: str,
+    score: float,
+    scan_time_s: float,
+    fallback_used: bool,
+    rejected: bool,
+) -> None:
+    """Write one structured JSON line per scan to logs/scans.jsonl."""
+    payload = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "filename": filename,
+        "model_version": model_version,
+        "status": status,
+        "score": score,
+        "scan_time_s": round(float(scan_time_s), 4),
+        "fallback_used": bool(fallback_used),
+        "rejected": bool(rejected),
+    }
+    _get_scan_logger().info(json.dumps(payload))
 
 # Lazy singletons for AI models
 detector = None
@@ -119,9 +171,19 @@ def process_image(path, category=None, original_filename=None) -> dict:
     image_path = Path(path)
     filename = original_filename or image_path.name
     category = (category or "").strip() or None
+    model_version = get_model_version()
 
     img_bgr = load_image(image_path)
     if img_bgr is None:
+        _log_scan_event(
+            filename=filename,
+            model_version=model_version,
+            status="REJECTED",
+            score=0.0,
+            scan_time_s=0.0,
+            fallback_used=False,
+            rejected=True,
+        )
         return {
             "filename": filename,
             "rejected": True,
@@ -139,6 +201,15 @@ def process_image(path, category=None, original_filename=None) -> dict:
 
     quality = check_image_quality(img_bgr)
     if not quality["ok"]:
+        _log_scan_event(
+            filename=filename,
+            model_version=model_version,
+            status="REJECTED",
+            score=0.0,
+            scan_time_s=0.0,
+            fallback_used=False,
+            rejected=True,
+        )
         return {
             "filename": filename,
             "rejected": True,
@@ -160,6 +231,15 @@ def process_image(path, category=None, original_filename=None) -> dict:
     try:
         detections = det.detect(img_bgr)
     except Exception as e:
+        _log_scan_event(
+            filename=filename,
+            model_version=model_version,
+            status="REJECTED",
+            score=0.0,
+            scan_time_s=0.0,
+            fallback_used=False,
+            rejected=True,
+        )
         return {
             "filename": filename,
             "rejected": True,
@@ -260,10 +340,20 @@ def process_image(path, category=None, original_filename=None) -> dict:
         declarations=saved_declarations,
         category=category,
         inconsistencies=report.get("inconsistencies", []),
+        model_version=model_version,
     )
 
     scan_elapsed = time.perf_counter() - scan_start
     print(f"Scan time: {scan_elapsed:.2f} s (fallback used: {'yes' if fallback_used else 'no'})")
+    _log_scan_event(
+        filename=filename,
+        model_version=model_version,
+        status=report["status"],
+        score=report["compliance_score"],
+        scan_time_s=scan_elapsed,
+        fallback_used=fallback_used,
+        rejected=False,
+    )
 
     counts = {"category": category, "compliance_score": report["compliance_score"]}
     _attach_declaration_counts(counts)
@@ -527,6 +617,26 @@ def serve_upload(filename: str):
     return send_from_directory(str(UPLOADS_DIR), filename)
 
 
+@app.route("/health")
+def health():
+    db_ok = False
+    try:
+        conn = get_db_connection()
+        conn.execute("SELECT 1")
+        conn.close()
+        db_ok = True
+    except Exception:
+        db_ok = False
+
+    return jsonify(
+        {
+            "status": "ok" if db_ok else "degraded",
+            "model_version": get_model_version(),
+            "db_ok": db_ok,
+        }
+    )
+
+
 @app.route("/api/health")
 def api_health():
     return jsonify(
@@ -541,5 +651,7 @@ def api_health():
 
 
 if __name__ == "__main__":
-       app.run(host="127.0.0.1", port=5001, debug=True, use_reloader=False)
+    port = int(os.environ.get("PORT", FLASK_PORT))
+    debug = os.environ.get("FLASK_DEBUG", str(FLASK_DEBUG)).lower() in ("1", "true", "yes")
+    app.run(host=FLASK_HOST, port=port, debug=debug, use_reloader=False)
 
