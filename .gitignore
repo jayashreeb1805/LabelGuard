@@ -4,3 +4,13 @@ uploads/
 
 __pycache__/
 uploads/
+
+config/data/real_photos/
+config/runs/
+config/data/labelguard.db
+config/logs/
+dl_cie.py
+
+.venv/
+.env
+*.env
