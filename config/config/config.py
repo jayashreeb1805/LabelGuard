@@ -3,18 +3,21 @@ LabelGuard AI - Configuration Module
 Defines project paths, Legal Metrology compliance rules, dataset metadata, and runtime settings.
 """
 
+import os
 from pathlib import Path
 
 # Base Paths
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MODELS_DIR = PROJECT_ROOT / "models"
 UPLOADS_DIR = PROJECT_ROOT / "uploads"
+LOGS_DIR = PROJECT_ROOT / "logs"
 DATABASE_DIR = PROJECT_ROOT / "data"
 DATABASE_PATH = DATABASE_DIR / "labelguard.db"
 
 # Ensure directories exist
 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+LOGS_DIR.mkdir(parents=True, exist_ok=True)
 DATABASE_DIR.mkdir(parents=True, exist_ok=True)
 
 # Dataset Class Names (as indexed 0 to 8 in YOLO annotations)
@@ -111,15 +114,15 @@ CATEGORY_RULES = {
 
 # Model Settings
 YOLO_MODEL_PATH = MODELS_DIR / "best.pt"
-CONFIDENCE_THRESHOLD = 0.25
-IOU_THRESHOLD = 0.45
+CONFIDENCE_THRESHOLD = float(os.environ.get("YOLO_CONF", 0.25))
+IOU_THRESHOLD = float(os.environ.get("YOLO_IOU", 0.45))
 IMAGE_SIZE = 512
 YOLO_IMGSZ = 512
 
 # Flask App Settings
 FLASK_HOST = "127.0.0.1"
-FLASK_PORT = 5000
-FLASK_DEBUG = True
+FLASK_PORT = int(os.environ.get("PORT", 5001))
+FLASK_DEBUG = os.environ.get("FLASK_DEBUG", "true").lower() in ("1", "true", "yes")
 ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 
 # Cross-Field Consistency Rules

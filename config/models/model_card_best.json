@@ -1,0 +1,15 @@
+{
+  "name": "best",
+  "weights_sha256": "5a5783631364f07a5cdc0a22ac5f4e9a56d4f5e51755881fc6ba63462d0faf58",
+  "base_model": "yolov8n.pt",
+  "epochs": 100,
+  "batch": 16,
+  "imgsz": 512,
+  "dataset": "Roboflow Legal Metrology OCR v3, 161/46/23 images",
+  "test_map50": 0.326,
+  "test_map50_95": 0.146,
+  "precision": 0.406,
+  "recall": 0.392,
+  "trained_on": "Colab T4",
+  "date": "2026-12-01"
+}

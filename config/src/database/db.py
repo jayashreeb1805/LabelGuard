@@ -38,6 +38,7 @@ def init_db() -> None:
             missing_mandatory TEXT,        -- JSON list of missing mandatory declarations
             category TEXT,
             inconsistencies TEXT,          -- JSON list of cross-field consistency warnings
+            model_version TEXT DEFAULT 'unknown',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
         """
@@ -50,6 +51,8 @@ def init_db() -> None:
         cursor.execute("ALTER TABLE scans ADD COLUMN category TEXT")
     if "inconsistencies" not in existing_columns:
         cursor.execute("ALTER TABLE scans ADD COLUMN inconsistencies TEXT")
+    if "model_version" not in existing_columns:
+        cursor.execute("ALTER TABLE scans ADD COLUMN model_version TEXT DEFAULT 'unknown'")
 
     # Table for individual declaration detections per scan
     cursor.execute(
@@ -82,6 +85,7 @@ def save_scan(
     declarations: List[Dict[str, Any]],
     category: Optional[str] = None,
     inconsistencies: Optional[List[Dict[str, Any]]] = None,
+    model_version: str = "unknown",
 ) -> int:
     """
     Saves a complete scan result and its detected declarations into SQLite.
@@ -92,8 +96,8 @@ def save_scan(
 
     cursor.execute(
         """
-        INSERT INTO scans (filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category, inconsistencies)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO scans (filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category, inconsistencies, model_version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             filename,
@@ -104,6 +108,7 @@ def save_scan(
             json.dumps(missing_mandatory),
             category,
             json.dumps(inconsistencies) if inconsistencies is not None else None,
+            model_version or "unknown",
         ),
     )
     scan_id = cursor.lastrowid
@@ -135,7 +140,7 @@ def get_all_scans(limit: Optional[int] = 50) -> List[Dict[str, Any]]:
     conn = get_db_connection()
     cursor = conn.cursor()
     query = """
-        SELECT id, filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category, inconsistencies, created_at
+        SELECT id, filename, image_path, annotated_image_path, status, compliance_score, missing_mandatory, category, inconsistencies, model_version, created_at
         FROM scans
         ORDER BY created_at DESC, id DESC
     """

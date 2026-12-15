@@ -12,6 +12,8 @@
                     <p class="text-secondary mb-0">
                         Legal Metrology Compliance Audit Results &bull; Category:
                         <span class="badge bg-light text-dark border">{{ scan.category or 'Default' }}</span>
+                        &bull; Model:
+                        <span class="badge bg-light text-dark border">{{ scan.model_version or 'unknown' }}</span>
                     </p>
                 </div>
                 <div class="col-md-5 text-md-end mt-3 mt-md-0">
