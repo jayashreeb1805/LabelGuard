@@ -14,3 +14,5 @@ dl_cie.py
 .venv/
 .env
 *.env
+
+*.zip
