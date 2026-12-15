@@ -1,0 +1,23 @@
+services:
+  labelguard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "5001:5001"
+    environment:
+      - PORT=5001
+      - FLASK_DEBUG=0
+      - FLASK_SECRET_KEY=change-me-in-production
+      - YOLO_CONF=0.25
+      - YOLO_IOU=0.45
+    volumes:
+      - labelguard_data:/app/config/data
+      - labelguard_logs:/app/config/logs
+      - labelguard_uploads:/app/config/uploads
+    restart: unless-stopped
+
+volumes:
+  labelguard_data:
+  labelguard_logs:
+  labelguard_uploads:
