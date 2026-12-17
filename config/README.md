@@ -212,3 +212,14 @@ http://127.0.0.1:5000
 - Upload any packaged product image (food, medicine, electronics, FMCG).
 - LabelGuard AI detects declaration blocks, extracts text, assesses Legal Metrology compliance, and records the audit in SQLite!
 
+
+---
+
+## Experiment tracking
+
+Log training runs, model registry versions, and ablation summaries to a local SQLite MLflow backend (`sqlite:///mlflow.db`), then inspect them in the UI:
+
+```bash
+python scripts/log_to_mlflow.py
+mlflow ui --backend-store-uri sqlite:///mlflow.db
+```
