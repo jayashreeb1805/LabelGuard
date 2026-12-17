@@ -15,6 +15,9 @@ config/logs/
 *.zip
 mlruns/
 config/mlruns/
+mlartifacts/
+config/mlartifacts/
+mlflow.db
 *.db
 .env
 *.env

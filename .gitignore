@@ -16,3 +16,7 @@ dl_cie.py
 *.env
 
 *.zip
+
+mlruns/
+mlartifacts/
+mlflow.db
